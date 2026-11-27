@@ -45,6 +45,14 @@ The APK includes the guest updater and command compatibility fixes. It applies t
 
 The fakechroot launcher and EGL probe initially ran under user 10. After USB transport instability during user switches, the first desktop and input tests ran under user 0 at the owner's request. The 1.0.2 in-place APK upgrade was later verified under user 10, including the bundled file checksums, the visible 1440×900 desktop, llvmpipe, Git, and `omarchy update --check`.
 
+### Official Omarchy 4.5.0 ISO experiment
+
+The official `omarchy-4.5.0-aarch64.iso` booted as an Andromarchy guest on Android user 10. Its `arch/aarch64/omarchy-root.img.zst` contains a Btrfs image. Btrfs-progs 7.3 restored subvolume 256 without mounting it. The test started from that installed package database, including `omarchy 4.5.0-3` and `omarchy-settings 4.5.0-3`.
+
+The test used a separate `andro.marchy.iso` debug APK. The guest used its own glibc with Andromarchy's syscall patch, the fakechroot runtime, the patched compositor, and Andromarchy's startup helpers and desktop configuration overrides. It kept the ISO's Mesa and Quickshell. The Android copy omitted the Linux boot files, kernel modules, and firmware. The optional settings notification was turned off in the test app after permission prompts interrupted display delivery.
+
+Foot accepted keyboard input, touch changed workspaces, and Git created a local commit. At 1152×720 the ISO guest presented 49.9 FPS in a single Wayland benchmark, compared with 48.4 FPS for the existing guest in the same workload. The package update preview passed after holding the patched Hyprland and Aquamarine packages. The preview proposed 260 packages. A full update on the ISO-based guest is still unverified.
+
 
 ## Wi-Fi ADB verification
 
