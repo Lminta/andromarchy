@@ -1149,6 +1149,7 @@ public class SettingsActivity extends Activity {
             case 9: return scaleScreen(0.75f);
             case 10: return scaleScreen(0.5f);
             case 11: return scaleScreen(0.25f);
+            case 12: return scaleScreen(0.625f);
             default: return null;
         }
     }

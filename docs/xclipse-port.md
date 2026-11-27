@@ -66,11 +66,14 @@ Measured on the physical Tab S10 FE under Android user 0 with the same animated 
 | Full repaint on every frame | 2304×1440 | VirGL | 11.4 | 88.7 ms |
 | Damage tracking with retained buffer | 2304×1440 | llvmpipe | 19.1–20.0 | 55.4–55.5 ms |
 | Damage tracking with retained buffer | 2304×1440 | VirGL | 21.9 | 55.4 ms |
-| Damage tracking with retained buffer | 1440×900 | llvmpipe | 30.4 | 33.5 ms |
-| Damage tracking with retained buffer | 1440×900 | VirGL | 37.0 | 33.2 ms |
+| Damage tracking with retained buffer | 1440×900 | llvmpipe | 30.4–39.8 | 33.3–33.5 ms |
+| Damage tracking with retained buffer | 1440×900 | VirGL | 29.1–37.0 | 33.2–44.3 ms |
 
-The first frame after reconnect or resize still repaints the display. Later frames can use Hyprland's damage tracking because the single shared-memory buffer retains its contents. At 1440×900 the compositor handles 61% fewer pixels per frame. Set **Display Resolution** to 1440×900 in the Android app for a smoother desktop at lower sharpness.
+The first frame after reconnect or resize still repaints the display. Later frames can use Hyprland's damage tracking because the single shared-memory buffer retains its contents. At 1440×900 the compositor handles 61% fewer pixels per frame. In the Android app, open **Settings → Display → Display Resolution** and select **Screen × 0.625 (Performance)**. On the Tab S10 FE this selects 1440×900 for a smoother desktop at lower sharpness.
 
 The [Wayland FPS probe](../probes/wayland-fps.c) prints client swaps per second and the monotonic start and end nanoseconds used to filter `dumpsys SurfaceFlinger --latency`. Use the second timestamp column for actual presents. Client swaps can outnumber Android presents. Fullscreen games and different window sizes can produce different results.
 
 Experimental partial GL readback had little effect at native resolution. Starting Hyprland through VirGL reached 23.9 FPS with the llvmpipe test client, with a 110.7 ms 95th-percentile frame interval. The experiment was reverted because the frame pacing was less consistent. Hyprland still transfers frames through shared memory, and the Android consumer copies each full frame into its NativeWindow. A useful follow-up is to measure copying only changed regions into the Android surface or prototype a GPU compositor that presents Android hardware buffers directly.
+
+
+A temporary timing build at 2304×1440 measured about 42–45 ms in Hyprland's draw and compositing calls and about 5 ms in GL readback after warm-up. Android spent about 3–4 ms locking, copying and posting each frame. Overlapping the Android post with the next draw produced no gain. Limiting llvmpipe to two, four or six workers also provided no improvement over Mesa's default for this workload. A prototype bypassing Hyprland's intermediate framebuffer improved one llvmpipe sample. The version that retained the necessary color-management checks did not repeat that gain.
