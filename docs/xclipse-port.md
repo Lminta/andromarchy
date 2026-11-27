@@ -1,0 +1,35 @@
+# Galaxy Tab S10 FE port
+
+The test device is an SM-X520 (Exynos 1580, firmware identifier `s5e8855`) running Android 16 on ARM64 with 4 KiB pages and SELinux enforcing. ADB reported secondary user 10 as active. Test installs, launches, and app files are scoped to user 10. The app must resolve private data and sockets from its Android context, including on secondary users where `/data/data` is unsuitable as a configured path.
+
+## Device and graphics findings
+
+- SurfaceFlinger reports Samsung ANGLE, OpenGL ES 3.2, and Xclipse 540 on Vulkan 1.3.279. This is a system process result. Validate EGL extensions and rendering separately in the APK.
+- The Android Vulkan loader exposes `VK_KHR_android_surface`. The Vulkan device exposes `VK_ANDROID_external_memory_android_hardware_buffer`, `VK_KHR_external_memory_fd`, `VK_KHR_external_semaphore_fd`, `VK_EXT_external_memory_dma_buf`, `VK_EXT_image_drm_format_modifier`, and `VK_EXT_physical_device_drm`. These capabilities still need allocation, rendering and synchronization tests in the app.
+- `renderD128` belongs to Samsung `sgpu`. `renderD129` belongs to `exynos-drm`. Both carry the `gpu_device` SELinux label. Node presence does not establish app access or a compatible Mesa kernel interface. The tablet has DMA heaps and no KGSL or Mali node.
+
+## On-device probes
+
+- The v1.0.1 release rootfs passed its published SHA-256 check, then was extracted into the app's private files for user 10. `liblotfixrun.so` under `run-as` executed ARM64 Arch programs with UID 1010365. Git 2.56.0 initialized, wrote and committed to a temporary guest repository. The stock Mesa fork reported llvmpipe with `MESA_LOADER_DRIVER_OVERRIDE=swrast` and `LIBGL_KOPPER_DISABLE=1`.
+- [The Bionic EGL probe](../probes/android-egl.c) ran under the same app UID (SELinux `runas_app`). It opened both render nodes and received permission denied on the system DMA heap. Its GLES 3.2 context used Samsung ANGLE, reported `EGL_ANDROID_get_native_client_buffer`, `EGL_ANDROID_image_native_buffer` and `EGL_ANDROID_native_fence_sync`, and produced the expected RGBA bytes by clearing an AHardwareBuffer-backed framebuffer. This verifies the Android-side host path for a graphics bridge. A fence-based cross-process test and guest acceleration are separate milestones.
+
+Compile the probe with the NDK's `aarch64-linux-android30-clang` and link `-lEGL -lGLESv3 -landroid -llog`. Run the binary from the private files of the debuggable APK using `run-as andro.marchy --user 10`. Read the `AndromarchyGpuProbe` logcat tag for results.
+
+## Qualcomm dependencies
+
+The native launcher and legacy Termux scripts force KGSL, Freedreno or Zink over Turnip. The APK's display consumer uses private Android window functions and extracts the first gralloc FD as linear RGBA with no offset. Aquamarine imports those FDs, and Hyprland forces DMA-BUF support and synthetic DRM feedback. XWayland has KGSL glamor/DRI3 patches. Mesa is built from the pinned Android-container fork with Freedreno, Zink, VirGL and llvmpipe. Chromium has a KGSL render-node override and ioctl shim. Flatpak injects a KGSL Mesa and Turnip ICD. MediaCodec's termux-va bridge receives a KGSL allocator selection. Package protection and the session self-test reflect those choices.
+
+## Implementation and verification order
+
+1. Build a debuggable APK and use the published v1.0.1 rootfs to verify the existing fakechroot loader on user 10 independently of display. Check UID, files, executable children, Git and the JavaScript runtime. Inspect Android logs for process kills under the stock policy.
+2. Select the software backend when the app cannot open KGSL. Keep Freedreno and the existing Turnip/Zink option for KGSL. Make the APK and guest agree on the output type. Keep the display daemon and its existing input, audio, clipboard, resize and pacing channels.
+3. Present software frames through sealed memfd buffers and public NativeWindow APIs. Use Mesa llvmpipe with surfaceless EGL, a regular framebuffer and CPU readback. Advertise Wayland shared-memory client buffers and use XWayland without glamor. Keep the APK and software-capable rootfs paired.
+4. Boot the rebuilt userspace on the tablet. Verify a desktop frame, terminal launch, keyboard, pointer, touch, clipboard, rotation and reconnect, then run Git and a coding-agent CLI. Check for process deaths and repeat a cold launch. Verify the APK remains absent for user 0.
+5. Probe public Android EGL/GLES and AHardwareBuffer in the app context. Try a minimal VirGL renderer over Android EGL with guest Mesa virpipe. Keep accelerated application rendering and compositor presentation as separate milestones. Investigate Zink only after proving a usable Vulkan ICD across the glibc/Bionic boundary, including memory sharing and fences. Keep llvmpipe selectable even if acceleration works.
+
+## Reference implementations
+
+- [android-glibc-samsung-exynos](https://github.com/mshzhb/android-glibc-samsung-exynos) documents a Mobox/Termux:X11 deployment and distributes a backup via an external download. The public repository has no visible license or driver source and documents global process-policy changes. Treat it as evidence of a different X11/DRI3 setup.
+- [Mali-gpu-bridge](https://github.com/andrewkozzz-cloud/Mali-gpu-bridge) is an MIT-licensed recipe for virglrenderer over Android GLES/ANGLE with a socket to Mesa virpipe in proot. Its reported test uses Mali-G57 on Unisoc, Termux:X11 and XFCE. The service topology is relevant. Its fence behavior and Wayland compatibility need separate tests.
+- [mesa-unified-drivers](https://github.com/JimVulkan/mesa-unified-drivers) is an MIT-licensed Mesa fork with Android ARM64 RADV and RadeonSI ports for Xclipse 920 and 530. Its documentation excludes other Xclipse models. The NDK-built Android drivers and their Samsung kernel interface would both need verification for Xclipse 540 and a glibc consumer.
+- [android-on-linux](https://github.com/Meapri/android-on-linux) is MIT-licensed and provides a native ARM64 glibc runtime and in-app Wayland compositor. Its documented legacy GPU path uses a GLES command ring and AHardwareBuffer, with GPU evidence on Mali-G615. Use the public-API boundary as a reference while retaining Andromarchy's fakechroot and Hyprland.
