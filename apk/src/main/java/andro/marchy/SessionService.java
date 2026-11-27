@@ -63,13 +63,14 @@ public class SessionService extends Service {
 
     static final String FORCE_SOFTWARE = "force_software_rendering";
     private static Boolean softwareRendering;
+    private static boolean forceSoftware;
 
     /** A session keeps the same buffer type through Surface recreation and resize. */
     static synchronized boolean softwareRendering(Context ctx) {
         if (softwareRendering == null) {
-            boolean force = ctx.getSharedPreferences("andromarchy_settings", MODE_PRIVATE)
+            forceSoftware = ctx.getSharedPreferences("andromarchy_settings", MODE_PRIVATE)
                     .getBoolean(FORCE_SOFTWARE, false);
-            softwareRendering = !BuildConfig.COMPATIBLE && (force || !canOpenKgsl());
+            softwareRendering = !BuildConfig.COMPATIBLE && (forceSoftware || !canOpenKgsl());
             Log.i(TAG, "Display backend: " + (softwareRendering ? "software" : "KGSL"));
         }
         return softwareRendering;
@@ -163,6 +164,20 @@ public class SessionService extends Service {
 
         // 1. Display daemon: relays buffers and input between this app's display and Hyprland.
         spawn("andromarchy", List.of(libDir + "/libandromarchy.so", sock.getPath()), null);
+
+        // Optional ARM64 VirGL server. Linux applications opt in separately so
+        // the compositor can keep running if an accelerated client fails.
+        File virgl = new File(libDir, "libvirglserver.so");
+        File virglSocket = new File(run, "virgl-test.sock");
+        virglSocket.delete();
+        if (softwareRendering(this) && !forceSoftware && virgl.canExecute()) {
+            try {
+                spawn("virgl", List.of(virgl.getPath(), "--multi-clients", "--socket-path", virglSocket.getPath()),
+                        Map.of("LD_LIBRARY_PATH", libDir));
+            } catch (IOException e) {
+                Log.w(TAG, "Could not start the optional VirGL server", e);
+            }
+        }
 
         // 2. Session D-Bus (systemd provides it on a normal Linux login). Browsers, file dialogs, portals and tray
         //    apps need it; archEnv() gives every program its address.

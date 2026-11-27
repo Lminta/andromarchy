@@ -48,6 +48,17 @@ android {
         }
     }
 
+    def virglBundle = providers.gradleProperty("andromarchyVirglBundle").orNull
+    if (virglBundle) {
+        def bundle = file(virglBundle)
+        for (def name in ["libvirglserver.so", "libvirglrenderer.so", "libepoxy.so"]) {
+            if (!new File(bundle, "jniLibs/arm64-v8a/" + name).isFile())
+                throw new GradleException("Missing VirGL library: " + name)
+        }
+        sourceSets.main.jniLibs.srcDir(new File(bundle, "jniLibs"))
+        sourceSets.main.assets.srcDir(new File(bundle, "assets"))
+    }
+
     packaging {
         jniLibs {
             // Extracted to nativeLibraryDir, which is executable: the daemon and the launcher run from there.

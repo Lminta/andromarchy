@@ -41,4 +41,17 @@ The patched APK and rootfs booted Hyprland and Quickshell on the physical tablet
 
 Users with working KGSL keep the existing display transport by default. The Android app's connection settings have a software override that takes effect when the app process restarts. A working software session requires a matching guest build with the patched Hyprland and Aquamarine. Build the guest components with `build/build-hyprland.sh`, include them in the archive with `build/build-rootfs.sh`, and build the APK from this checkout. The installer accepts a local archive named `lotfix-rootfs.tar.gz` in the app's private files or app-specific external directory. The upstream v1.0.1 archive alone has the old compositor.
 
-The full guest filesystem and EGL probe initially ran under user 10. After USB transport instability during user switches, the visible desktop was tested under user 0 at the owner's request. Repeat the graphical and input tests with the paired artifacts under user 10 before declaring full secondary-user support.
+The fakechroot launcher and EGL probe initially ran under user 10. After USB transport instability during user switches, the visible desktop was tested under user 0 at the owner's request. Repeat the graphical and input tests with the paired artifacts under user 10 before declaring full secondary-user support.
+
+
+## Wi-Fi ADB verification
+
+On Android user 0, a touchscreen tap switched Omarchy workspaces, and Android key events typed into Foot created a file in Arch. A temporary Android `uinput` mouse sent relative movement through the standard input pipeline and moved the Hyprland cursor. XWayland GLX initialized with llvmpipe on `:0`. The ARM64 Codex CLI ran and reported version 0.172.0. The static executable needed app-private host paths for `HOME` and `TMPDIR` to create its helper aliases. An authenticated coding session remains untested.
+
+## Optional VirGL for Linux applications
+
+`build/prepare-virgl-android.sh` fetches and verifies the pinned ARM64 Bionic Termux package. Use the printed `-PandromarchyVirglBundle=…` option when building the APK. The bundle includes upstream license notices and links to the source recipe. On devices using shared-memory presentation, the app starts the packaged server in its own sandbox with a private Unix socket. The **Force software rendering** setting disables the server on restart.
+
+In the guest, run `andromarchy-virgl PROGRAM [ARGS...]` to opt in. The desktop compositor continues to use llvmpipe. Use the regular application launcher for software rendering.
+
+On the Tab S10 FE the guest reported `virgl (ANGLE ((Samsung Xclipse 540) on Vulkan 1.3.279))` and OpenGL ES 3.1. A glibc GLES program cleared an EGL pbuffer to magenta and read back RGBA 255, 0, 255, 255. A separate SDL Wayland client displayed the same color and completed 180 buffer swaps against the packaged server. Guest Vulkan and hardware-accelerated Hyprland remain unverified.

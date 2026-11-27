@@ -207,6 +207,7 @@ rm -rf /root/.cargo /tmp/mesa-install.stamp
 install -m 755 $L/native/andromarchy-protect.py /usr/local/bin/andromarchy-protect
 install -m 755 $L/native/android-clipboard.sh /usr/local/bin/android-clipboard
 install -m 755 $L/native/andromarchy-selftest.sh /usr/local/bin/andromarchy-selftest
+install -m 755 $L/native/andromarchy-virgl.sh /usr/local/bin/andromarchy-virgl
 install -Dm 644 $L/native/zz-andromarchy-protect.hook /etc/pacman.d/hooks/zz-andromarchy-protect.hook
 install -Dm 644 $L/native/00-andromarchy-protect-save.hook /etc/pacman.d/hooks/00-andromarchy-protect-save.hook
 install -m 755 $L/native/andromarchy-keep-llvm.sh /usr/local/bin/andromarchy-keep-llvm

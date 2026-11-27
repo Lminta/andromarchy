@@ -13,7 +13,7 @@ Watch full Demo on Youtube: (https://youtu.be/V79Su8oHRUI)
 
 ## Requirements
 
-- ARM64 Android 11 or later. Adreno uses KGSL acceleration. The Galaxy Tab S10 FE uses the software renderer.
+- ARM64 Android 11 or later. Adreno uses KGSL acceleration. The Galaxy Tab S10 FE uses software composition, with optional VirGL acceleration for Linux applications.
 - About 15 GB of free space.
 - Wi-Fi for the first launch, which downloads the system (about 1.9 GB).
 
