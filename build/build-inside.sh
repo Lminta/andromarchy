@@ -68,10 +68,22 @@ install -Dm755 /tmp/squeekboard/build/src/squeekboard /opt/lotfix/squeekboard
 pacman -Rns --noconfirm rust
 
 
-# Omarchy.
+# Pin each guest build to the official stable release unless a ref was supplied.
+omarchy_repo=https://github.com/omacom/omarchy
+omarchy_ref=${OMARCHY_REF:-}
+if [[ -z $omarchy_ref ]]; then
+  release=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$omarchy_repo/releases/latest")
+  omarchy_ref=${release#"$omarchy_repo/releases/tag/"}
+  if [[ ! $omarchy_ref =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    printf 'Could not resolve a stable Omarchy release from %s\n' "$release" >&2
+    exit 1
+  fi
+fi
+printf 'Building the Android guest with Omarchy %s\n' "$omarchy_ref"
 rm -rf /tmp/omarchy
-rm -rf /tmp/omarchy && git clone -q --depth 1 ${OMARCHY_REF:+-b "$OMARCHY_REF"} https://github.com/basecamp/omarchy /tmp/omarchy
-git -C /tmp/omarchy log -1 --format='omarchy %H %cd' > /etc/lotfix-omarchy-version
+git clone -q --depth 1 --branch "$omarchy_ref" "$omarchy_repo.git" /tmp/omarchy
+printf 'Omarchy ref %s\n' "$omarchy_ref" > /etc/lotfix-omarchy-version
+git -C /tmp/omarchy log -1 --format='Omarchy commit %H%nCommit date %cI' >> /etc/lotfix-omarchy-version
 bash $L/omarchy/install-omarchy-android.sh /tmp/omarchy
 # systemctl without systemd (user services, Restart=), ahead of systemd's own in /usr/local/bin.
 bash $L/native/install-systemctl.sh

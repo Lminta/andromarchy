@@ -63,7 +63,7 @@ fi
 echo "== 2/3 build-inside.sh (new rootfs, native)"
 # PACK_ONLY=1 (with RESUME=1): the new rootfs is complete, only pack it again.
 [ -n "${PACK_ONLY:-}" ] || ARCH_ROOTFS=$N ARCH_ROOT=1 ARCH_EXCLUDE_EXTRA=$RUN XDG_RUNTIME_DIR=$RUN "$LAUNCHER" \
-  -c "export LOTFIX_NATIVE=1 OMARCHY_REF=${OMARCHY_REF:-}; bash /tmp/lotfix/build-inside.sh"
+  -c "export LOTFIX_NATIVE=1 OMARCHY_REF=$(printf '%q' "${OMARCHY_REF:-}"); bash /tmp/lotfix/build-inside.sh"
 
 echo "== 3/3 pack (installed rootfs)"
 inside_installed "set -euo pipefail

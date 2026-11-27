@@ -69,6 +69,8 @@ With VirGL bundled in the APK, launch a Linux application from a terminal with `
 `build/build-inside.sh` (Mesa, XWayland, Hyprland, Squeekboard, fakechroot, Omarchy). The APK builds with Gradle in
 `apk/`. The patches to upstream projects are in `patches/`.
 
+The guest builder resolves the latest stable release from [`omacom/omarchy`](https://github.com/omacom/omarchy/releases/latest) before installing its desktop into the Arch ARM rootfs and applying the Android patches. It records the resolved ref and commit in `/etc/lotfix-omarchy-version`. Set `OMARCHY_REF` to an exact release tag to reproduce the Omarchy source checkout. The APK's first-launch downloader uses the paired Andromarchy rootfs archive configured with `andromarchyRootfsUrl`.
+
 ## License and credits
 
 GPL-3.0 (see [LICENSE](LICENSE)). The Android app is based on
