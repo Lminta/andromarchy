@@ -41,7 +41,9 @@ The patched APK and rootfs booted Hyprland and Quickshell on the physical tablet
 
 Users with working KGSL keep the existing display transport by default. The Android app's connection settings have a software override that takes effect when the app process restarts. A working software session requires a matching guest build with the patched Hyprland and Aquamarine. Build the guest components with `build/build-hyprland.sh`, include them in the archive with `build/build-rootfs.sh`, and build the APK from this checkout. The installer accepts a local archive named `lotfix-rootfs.tar.gz` in the app's private files or app-specific external directory. The upstream v1.0.1 archive alone has the old compositor.
 
-The fakechroot launcher and EGL probe initially ran under user 10. After USB transport instability during user switches, the visible desktop was tested under user 0 at the owner's request. Repeat the graphical and input tests with the paired artifacts under user 10 before declaring full secondary-user support.
+The APK includes the guest updater and command compatibility fixes. It applies them when it first starts each guest and when the bundled files change. User settings remain in the guest. To embed rebuilt graphics files as well, pass `-PandromarchyGuestGraphics=/path/to/staged-rootfs` to Gradle. This directory must contain `usr/bin/Hyprland`, `usr/bin/hyprctl`, and `usr/lib/libaquamarine.so.0.15.1` from the matching guest build. For online setup, use `-PandromarchyRootfsUrl=https://…/lotfix-rootfs.tar.gz` to point the APK at the paired archive. Use `ANDROMARCHY_SIGNING` with the release signing configuration when building an APK for distribution.
+
+The fakechroot launcher and EGL probe initially ran under user 10. After USB transport instability during user switches, the first desktop and input tests ran under user 0 at the owner's request. The 1.0.2 in-place APK upgrade was later verified under user 10, including the bundled file checksums, the visible 1440×900 desktop, llvmpipe, Git, and `omarchy update --check`.
 
 
 ## Wi-Fi ADB verification

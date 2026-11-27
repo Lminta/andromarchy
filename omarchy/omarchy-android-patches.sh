@@ -24,8 +24,9 @@ fi
 sed -i '/^ *bell_sound = /d' "$O/default/hypr/looknfeel.lua"
 
 # ttfx comes from the x86-only Omarchy repo; without it the screensaver loops on "command not found"...
-grep -q 'command -v ttfx >/dev/null || exit_screensaver' "$O/bin/omarchy-screensaver" ||
+if [ -f "$O/bin/omarchy-screensaver" ] && ! grep -q 'command -v ttfx >/dev/null || exit_screensaver' "$O/bin/omarchy-screensaver"; then
   sed -i '/^trap exit_screensaver/a command -v ttfx >/dev/null || exit_screensaver' "$O/bin/omarchy-screensaver"
+fi
 # ...and the idle service's launcher would still open its full-screen terminal for that instant exit: a black blink
 # every idle period. Don't launch it at all.
 grep -q 'command -v ttfx >/dev/null || exit 0' "$O/bin/omarchy-launch-screensaver" ||

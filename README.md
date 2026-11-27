@@ -24,7 +24,7 @@ Watch full Demo on Youtube: (https://youtu.be/V79Su8oHRUI)
 | POCO Pad 2 Pro (Adreno 810, HyperOS) | KGSL acceleration |
 | Samsung Galaxy Tab S10 FE (Xclipse 540, One UI) | llvmpipe composition with optional VirGL acceleration for Linux apps |
 
-The Tab S10 FE desktop, input, and VirGL were verified on the primary Android user. The Arch runtime and Git were verified on a secondary user. Full secondary-user desktop testing is pending.
+The Tab S10 FE desktop, input, and VirGL were verified on the primary Android user. On a secondary user, the desktop booted after an in-place APK upgrade and the Arch runtime, Git, and package update preview passed.
 
 ## Install
 

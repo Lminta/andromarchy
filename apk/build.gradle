@@ -5,6 +5,11 @@ plugins {
     id "com.android.application" version "9.4.0"
 }
 
+def guestFixesAssets = layout.buildDirectory.dir("generated/guest-fixes-assets")
+def guestGraphics = providers.gradleProperty("andromarchyGuestGraphics").orNull
+def rootfsUrl = providers.gradleProperty("andromarchyRootfsUrl")
+        .getOrElse("https://github.com/lotfibennour/andromarchy/releases/latest/download/lotfix-rootfs.tar.gz")
+
 android {
     namespace = "andro.marchy" // Java package of the imported code, kept to limit the diff with upstream
     compileSdk = 36
@@ -22,8 +27,9 @@ android {
         // Gradle warning; Android installs and runs such apps.
         minSdk = 30
         targetSdk = 28
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "1.0.2"
+        buildConfigField "String", "ROOTFS_URL", groovy.json.JsonOutput.toJson(rootfsUrl)
         // The imported code also has a "compatible" transport (Binder bridge from a separate Termux); here the
         // daemon runs in this app, so the display connects to its socket directly.
         buildConfigField "boolean", "COMPATIBLE", "false"
@@ -41,6 +47,7 @@ android {
     }
 
     ndkVersion = "28.2.13676358"
+    sourceSets.main.assets.srcDir(guestFixesAssets.get().asFile)
 
     externalNativeBuild {
         cmake {
@@ -98,6 +105,51 @@ android {
     }
 }
 
+// Ship the guest-side compatibility files from their canonical sources.
+def guestFixes = [
+    "../native/andromarchy-update.sh": "usr/local/bin/andromarchy-update",
+    "../native/install-command-shims.sh": "opt/lotfix/install-command-shims",
+    "../native/first-boot.sh": "opt/lotfix/first-boot.sh",
+    "../native/sudo-shim.sh": "usr/local/bin/sudo",
+    "../native/pkexec-shim.sh": "usr/local/bin/pkexec",
+    "../native/systemctl-wrapper.sh": "usr/local/bin/systemctl",
+    "../native/systemd-run-shim.sh": "usr/local/bin/systemd-run",
+    "../native/bwrap-flatpak.py": "usr/local/bin/bwrap",
+    "../native/andromarchy-selftest.sh": "usr/local/bin/andromarchy-selftest",
+    "../omarchy/omarchy-android-patches.sh": "usr/local/bin/omarchy-android-patches",
+]
+if (guestGraphics) {
+    for (def path : ["usr/bin/Hyprland", "usr/bin/hyprctl", "usr/lib/libaquamarine.so.0.15.1"]) {
+        def binary = new File(file(guestGraphics), path)
+        if (!binary.isFile()) throw new GradleException("Missing guest graphics file: ${binary}")
+        guestFixes[binary.path] = path
+    }
+}
+tasks.register("stageGuestFixes", Sync) {
+    into(guestFixesAssets)
+    guestFixes.each { source, destination ->
+        def target = new File(destination)
+        from(source) {
+            into("guest-fixes/files/${target.parent}")
+            rename { target.name }
+        }
+    }
+    doLast {
+        def root = new File(destinationDir, "guest-fixes")
+        def manifest = guestFixes.values().sort().collect { path ->
+            def digest = java.security.MessageDigest.getInstance("SHA-256")
+            def input = new File(root, "files/${path}")
+            input.withInputStream { stream ->
+                byte[] buffer = new byte[65536]
+                int size
+                while ((size = stream.read(buffer)) != -1) digest.update(buffer, 0, size)
+            }
+            "${digest.digest().encodeHex()} ${path}"
+        }
+        new File(root, "manifest").text = manifest.join("\n") + "\n"
+    }
+}
+
 // Executables the app runs, built with the NDK and shipped as lib*.so so that Android extracts them to the
 // executable nativeLibraryDir: the Andromarchy display daemon, lotfix-run (the Arch launcher, ../native/launcher) and
 // the termux-va video daemon. Entries starting with "-" are compiler/linker flags.
@@ -129,5 +181,5 @@ tasks.register("buildExecutables") {
         }
     }
 }
-tasks.named("preBuild") { dependsOn("buildExecutables") }
+tasks.named("preBuild") { dependsOn("buildExecutables", "stageGuestFixes") }
 

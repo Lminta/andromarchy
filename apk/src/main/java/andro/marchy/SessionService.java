@@ -149,6 +149,8 @@ public class SessionService extends Service {
         String libDir = getApplicationInfo().nativeLibraryDir;
         String launcher = libDir + "/liblotfixrun.so";
 
+        GuestFixes.apply(this, launcher, archEnv(run, sock), run);
+
         // 0. First boot of this rootfs on this device (once; the locale part on each start): see first-boot.sh.
         try {
             ProcessBuilder pb = new ProcessBuilder(launcher, "/opt/lotfix/first-boot.sh");
