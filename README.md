@@ -1,6 +1,8 @@
 
 # Andromarchy
 
+**The Samsung Galaxy Tab S10 FE (Xclipse 540) port was implemented entirely by AI.** It builds on the original Andromarchy project and the upstream work credited below.
+
 **Omarchy (Arch Linux + Hyprland) on Android, as one app. No root, no proot, no virtual machine.**
 
 Andromarchy runs a full Arch Linux ARM desktop on an Android tablet. Linux programs run directly on the device.
@@ -13,22 +15,30 @@ Watch full Demo on Youtube: (https://youtu.be/V79Su8oHRUI)
 
 ## Requirements
 
-- ARM64 Android 11 or later. Adreno uses KGSL acceleration. The Galaxy Tab S10 FE uses software composition, with optional VirGL acceleration for Linux applications.
+- ARM64 Android 11 or later.
 - About 15 GB of free space.
 - Wi-Fi for the first launch, which downloads the system (about 1.9 GB).
 
-Tested devices include the POCO Pad 2 Pro (Adreno 810, HyperOS) and Galaxy Tab S10 FE (Xclipse 540, One UI).
-The Galaxy Tab S10 FE needs the APK and rootfs built from this port. See the [device notes](docs/xclipse-port.md).
+| Tested device | Graphics |
+| --- | --- |
+| POCO Pad 2 Pro (Adreno 810, HyperOS) | KGSL acceleration |
+| Samsung Galaxy Tab S10 FE (Xclipse 540, One UI) | llvmpipe composition with optional VirGL acceleration for Linux apps |
+
+The Tab S10 FE desktop, input, and VirGL were verified on the primary Android user. The Arch runtime and Git were verified on a secondary user. Full secondary-user desktop testing is pending.
 
 ## Install
 
-1. Download `Andromarchy.apk` from the [latest release](../../releases/latest) and install it.
+1. Install `Andromarchy.apk`. For Adreno devices, use the [latest release](../../releases/latest). For the Tab S10 FE, use the APK and matching rootfs built from this port. The [device notes](docs/xclipse-port.md) explain how to build the pair and supply the rootfs to the installer.
 2. Open it. The first-launch screen asks for your name, email and keyboard layouts, then downloads and unpacks the
    system.
 3. The desktop appears. Omarchy's menu opens with **Super + Space**.
 
 The [user guide](docs/user-guide.md) explains the touch gestures, the on-screen keyboard, the Android settings to
 change (HyperOS/MIUI take some gestures for themselves), installing apps, and the self-test.
+
+## Xclipse 540 GPU acceleration
+
+With VirGL bundled in the APK, launch a Linux application from a terminal with `andromarchy-virgl PROGRAM [ARGS...]` to use the Xclipse 540 GPU. This path was verified with a Wayland app on the tablet. Hyprland and apps launched normally use llvmpipe software rendering. Guest Vulkan acceleration remains unverified. See the [VirGL build instructions](docs/xclipse-port.md#optional-virgl-for-linux-applications).
 
 ## How it works
 
