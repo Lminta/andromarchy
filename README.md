@@ -52,8 +52,8 @@ With VirGL bundled in the APK, launch a Linux application from a terminal with `
   backend uses llvmpipe and shared-memory frames and runs XWayland without glamor.
 - **Flatpak** without user namespaces: sandboxes are built as trees of links (`native/bwrap-flatpak.py`), with a
   document portal and `flatpak-spawn` stand-ins.
-- **Updates are safe:** `pacman -Syu` works. Pacman hooks keep our builds (Mesa, Hyprland, aquamarine, fakechroot) in
-  place across updates.
+- **Updates:** The Omarchy update menu runs the Arch guest's package updater. Pacman holds and hooks preserve the
+  patched graphics stack and fakechroot across updates.
 
 ## Known limits
 

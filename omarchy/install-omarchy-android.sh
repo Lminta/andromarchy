@@ -20,9 +20,10 @@ pacman -S --noconfirm --needed \
 
 rm -rf "$OMARCHY_PATH"
 cp -a "$SRC" "$OMARCHY_PATH"
-# Our changes to Omarchy's own files, also re-applied after every omarchy-update (post-update hook).
+# Keep our patches available for reapplication if the Omarchy checkout changes.
 install -Dm 755 "$(dirname "$0")/../native/omarchy-dns-android.sh" /usr/local/share/andromarchy/omarchy-dns
 install -m 755 "$(dirname "$0")/omarchy-android-patches.sh" /usr/local/bin/omarchy-android-patches
+install -m 755 "$(dirname "$0")/../native/andromarchy-update.sh" /usr/local/bin/andromarchy-update
 omarchy-android-patches
 mkdir -p ~/.config/omarchy/hooks/post-update.d
 printf '#!/bin/bash\n# Andromarchy: re-apply our changes to Omarchy after its update\nomarchy-android-patches\n' \
