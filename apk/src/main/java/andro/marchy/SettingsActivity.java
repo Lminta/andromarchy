@@ -54,7 +54,6 @@ public class SettingsActivity extends Activity {
     private static final String KEY_NOTIFICATION_ENABLED = "settings_notification";
     private static final String KEY_SCREEN_ORIENTATION = "screen_orientation";
     private static final String KEY_PIP_MODE = "pip_mode";
-    private static final String DEFAULT_SOCKET_PATH = "/data/data/andro.marchy/files/run/andromarchy/display_daemon.sock";
     private static final int UNBOUND = -1;
 
     // Stored values match Termux:X11's forceOrientation preference.
@@ -871,8 +870,9 @@ public class SettingsActivity extends Activity {
 
         EditText socketInput = new EditText(this);
         socketInput.setSingleLine(true);
-        socketInput.setText(prefs.getString(KEY_SOCKET_PATH, DEFAULT_SOCKET_PATH));
-        socketInput.setHint(DEFAULT_SOCKET_PATH);
+        String defaultSocket = SessionService.daemonSocket(this).getPath();
+        socketInput.setText(prefs.getString(KEY_SOCKET_PATH, defaultSocket));
+        socketInput.setHint(defaultSocket);
         socketInput.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
@@ -882,6 +882,17 @@ public class SettingsActivity extends Activity {
             }
         });
         root.addView(socketInput);
+
+        if (!BuildConfig.COMPATIBLE) {
+            Switch softwareSwitch = new Switch(this);
+            softwareSwitch.setText(R.string.force_software_rendering);
+            softwareSwitch.setTextSize(14);
+            softwareSwitch.setPadding(0, dp(16), 0, 0);
+            softwareSwitch.setChecked(prefs.getBoolean(SessionService.FORCE_SOFTWARE, false));
+            softwareSwitch.setOnCheckedChangeListener((v, checked) ->
+                prefs.edit().putBoolean(SessionService.FORCE_SOFTWARE, checked).apply());
+            root.addView(softwareSwitch);
+        }
 
         // Connect with root
         Switch rootSwitch = new Switch(this);

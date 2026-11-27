@@ -208,4 +208,5 @@
         <item>Upside down</item>
         <item>Automatic (for touchpad)</item>
     </string-array>
+    <string name="force_software_rendering">Force software rendering (after restarting Andromarchy)</string>
 </resources>

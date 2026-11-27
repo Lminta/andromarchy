@@ -38,6 +38,11 @@ final class SplashScreen {
         w.getSettings().setAllowFileAccess(true); // the rootfs's font
         w.addJavascriptInterface(new Object() {
             @JavascriptInterface
+            public String fontDirectory() {
+                return android.net.Uri.fromFile(new File(SessionService.rootfs(a), "usr/share/fonts/TTF")).toString();
+            }
+
+            @JavascriptInterface
             public String info() {
                 ActivityManager.MemoryInfo m = new ActivityManager.MemoryInfo();
                 a.getSystemService(ActivityManager.class).getMemoryInfo(m);

@@ -3,8 +3,8 @@
 
 **Omarchy (Arch Linux + Hyprland) on Android, as one app. No root, no proot, no virtual machine.**
 
-Andromarchy runs a full Arch Linux ARM desktop on an Android tablet. Linux programs run directly on the device, with
-its GPU (Mesa Turnip/Freedreno on KGSL), sound, cameras, touch screen and on-screen keyboard. You get Omarchy's
+Andromarchy runs a full Arch Linux ARM desktop on an Android tablet. Linux programs run directly on the device.
+The desktop supports touch, an on-screen keyboard, sound, and cameras. You get Omarchy's
 desktop with its apps, the Flatpak store, Brave, VS Code, and anything else from Arch Linux ARM.
 
 <img width="800" height="450" alt="andromarchy_demo" src="https://github.com/user-attachments/assets/61e4b65d-52a7-4d93-b21b-31fb3c5ac1d8" />
@@ -13,12 +13,12 @@ Watch full Demo on Youtube: (https://youtu.be/V79Su8oHRUI)
 
 ## Requirements
 
-- Android 11 or later, with a **Qualcomm Adreno GPU** (Snapdragon).
+- ARM64 Android 11 or later. Adreno uses KGSL acceleration. The Galaxy Tab S10 FE uses the software renderer.
 - About 15 GB of free space.
 - Wi-Fi for the first launch, which downloads the system (about 1.9 GB).
 
-Developed and tested on a POCO Pad 2 Pro (Adreno 810, HyperOS / Android 16). Other Snapdragon tablets should work but
-are untested.
+Tested devices include the POCO Pad 2 Pro (Adreno 810, HyperOS) and Galaxy Tab S10 FE (Xclipse 540, One UI).
+The Galaxy Tab S10 FE needs the APK and rootfs built from this port. See the [device notes](docs/xclipse-port.md).
 
 ## Install
 
@@ -38,7 +38,8 @@ change (HyperOS/MIUI take some gestures for themselves), installing apps, and th
   Bun, Free Pascal) get the same translation through a seccomp trap.
 - **Display:** Hyprland on an Android backend for aquamarine. The app shows the output as an Android surface and
   forwards touch, keyboard, mouse and the clipboard.
-- **GPU:** Mesa with KGSL support (no `/dev/dri` needed); XWayland is GPU-accelerated too.
+- **Graphics:** Adreno uses Mesa Freedreno or Turnip via KGSL, with accelerated XWayland. The software
+  backend uses llvmpipe and shared-memory frames and runs XWayland without glamor.
 - **Flatpak** without user namespaces: sandboxes are built as trees of links (`native/bwrap-flatpak.py`), with a
   document portal and `flatpak-spawn` stand-ins.
 - **Updates are safe:** `pacman -Syu` works. Pacman hooks keep our builds (Mesa, Hyprland, aquamarine, fakechroot) in

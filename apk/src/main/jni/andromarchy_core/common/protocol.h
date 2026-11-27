@@ -19,6 +19,9 @@
 
 #define MAX_BUFS 8
 
+/* The offered FD is a linear RGBA memfd rather than a gralloc DMA-BUF. */
+#define ANDROMARCHY_SHM_MODIFIER UINT64_MAX
+
 struct ctrl_msg {
     uint32_t type;
     uint32_t size;

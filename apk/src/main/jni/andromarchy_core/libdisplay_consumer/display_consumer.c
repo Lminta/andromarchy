@@ -418,12 +418,12 @@ int select_dmabuf(display_ctx *ctx, int idx)
  * GPU-side before scanout). The producer sends exactly one message per frame on the
  * dedicated fence channel; the message itself is the "frame rendered" signal (no
  * separate eventfd, no cross-channel ordering) and the optional fence rides as
- * SCM_RIGHTS ancillary data. Returns the fence fd (caller owns it), or -1 if none /
- * on error. */
+ * SCM_RIGHTS ancillary data. Returns the fence fd (caller owns it), or -1 for a completed
+ * frame without a fence. DISPLAY_NO_FRAME means no frame was received. */
 int refresh_done(display_ctx *ctx)
 {
     if (!ctx->buffer_pending)
-        return -1;
+        return DISPLAY_NO_FRAME;
 
     /* Block (with a 5s safety timeout) on the fence channel: the arrival of the
      * producer's per-frame message is the render-done signal. Timeout / no POLLIN
@@ -432,7 +432,7 @@ int refresh_done(display_ctx *ctx)
     int ret = poll(&pfd, 1, 5000);
     if (ret <= 0 || !(pfd.revents & POLLIN)) {
         enter_fallback(ctx);
-        return -1;
+        return DISPLAY_NO_FRAME;
     }
     ctx->buffer_pending = false;
 
@@ -457,13 +457,14 @@ int refresh_done(display_ctx *ctx)
     ssize_t n = recvmsg(ctx->fence_fd, &msg, MSG_DONTWAIT);
     if (n == 0) {
         enter_fallback(ctx);
-        return -1;
+        return DISPLAY_NO_FRAME;
     }
-    if (n > 0) {
-        struct cmsghdr *c = CMSG_FIRSTHDR(&msg);
-        if (c && c->cmsg_type == SCM_RIGHTS)
-            memcpy(&rfence, CMSG_DATA(c), sizeof(int));
-    }
+    if (n < 0)
+        return DISPLAY_NO_FRAME;
+
+    struct cmsghdr *c = CMSG_FIRSTHDR(&msg);
+    if (c && c->cmsg_type == SCM_RIGHTS)
+        memcpy(&rfence, CMSG_DATA(c), sizeof(int));
     return rfence;
 }
 

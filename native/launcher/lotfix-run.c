@@ -4,7 +4,7 @@
 //   - fakechroot (LD_PRELOAD) makes the rootfs look like /, every exec goes back through the same loader,
 //   - android-compat.so fills the Android gaps, and with ARCH_ROOT=1 fakeroot (TCP) fakes uid 0.
 // Usage: [ARCH_ROOTFS=<dir>] [ARCH_ROOT=1] lotfix-run [bash args...]   e.g. lotfix-run -c 'pacman -Q'
-// Environment: ARCH_ROOTFS (required), ARCH_ROOT, ARCH_GPU=zink, ARCH_EXCLUDE_EXTRA, ARCH_LIBPATH_EXTRA, LANG.
+// Environment: ARCH_ROOTFS (required), ARCH_ROOT, ARCH_GPU=software|zink, ARCH_EXCLUDE_EXTRA, ARCH_LIBPATH_EXTRA, LANG.
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <errno.h>
@@ -184,16 +184,29 @@ int main(int argc, char **argv)
     setf("TZDIR", "%s/usr/share/zoneinfo", R);
     setenv("APPIMAGE_EXTRACT_AND_RUN", "1", 1);
 
-    // GPU for every program: Adreno through KGSL (no DRM node). The ANDROMARCHY* variables make the KGSL Mesa expose
-    // dmabuf import/export, which Wayland GPU clients need. ARCH_GPU=zink: OpenGL on Vulkan/Turnip.
+    // The compositor and its clients inherit the same renderer choice.
     setenv("ANDROMARCHY", "1", 1);
-    setenv("ANDROMARCHY_NO_DRM_DEVICE", "1", 1);
-    setenv("TURNIP_KMD", "kgsl", 1);
-    setenv("FD_FORCE_KGSL", "1", 1);
-    setenv("XWAYLAND_FORCE_KGSL_SURFACELESS", "1", 1);
-    int zink = env_is("ARCH_GPU", "zink");
-    setenv("MESA_LOADER_DRIVER_OVERRIDE", zink ? "zink" : "kgsl", 1);
-    setenv("GALLIUM_DRIVER", zink ? "zink" : "freedreno", 1);
+    if (env_is("ARCH_GPU", "software")) {
+        unsetenv("ANDROMARCHY_NO_DRM_DEVICE");
+        unsetenv("TURNIP_KMD");
+        unsetenv("FD_FORCE_KGSL");
+        unsetenv("XWAYLAND_FORCE_KGSL_SURFACELESS");
+        setenv("MESA_LOADER_DRIVER_OVERRIDE", "swrast", 1);
+        setenv("ANDROMARCHY_SOFTWARE", "1", 1);
+        setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
+        setenv("LIBGL_KOPPER_DISABLE", "1", 1);
+        setenv("GALLIUM_DRIVER", "llvmpipe", 1);
+        setenv("XWAYLAND_NO_GLAMOR", "1", 1);
+    } else {
+        unsetenv("ANDROMARCHY_SOFTWARE");
+        setenv("ANDROMARCHY_NO_DRM_DEVICE", "1", 1);
+        setenv("TURNIP_KMD", "kgsl", 1);
+        setenv("FD_FORCE_KGSL", "1", 1);
+        setenv("XWAYLAND_FORCE_KGSL_SURFACELESS", "1", 1);
+        int zink = env_is("ARCH_GPU", "zink");
+        setenv("MESA_LOADER_DRIVER_OVERRIDE", zink ? "zink" : "kgsl", 1);
+        setenv("GALLIUM_DRIVER", zink ? "zink" : "freedreno", 1);
+    }
 
     // Firefox's sandbox broker checks fakechroot-rewritten paths against its allow list and denies them (every tab
     // crashes with "no fonts"). Trade-off: web content runs without Firefox's process sandbox.

@@ -17,6 +17,9 @@ import android.net.wifi.WifiInfo;
 import android.os.IBinder;
 import android.os.PowerManager;
 import android.util.Log;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.OsConstants;
 
 import java.io.File;
 import java.io.IOException;
@@ -56,6 +59,29 @@ public class SessionService extends Service {
 
     public static File daemonSocket(Context ctx) {
         return new File(runDir(ctx), "andromarchy/display_daemon.sock");
+    }
+
+    static final String FORCE_SOFTWARE = "force_software_rendering";
+    private static Boolean softwareRendering;
+
+    /** A session keeps the same buffer type through Surface recreation and resize. */
+    static synchronized boolean softwareRendering(Context ctx) {
+        if (softwareRendering == null) {
+            boolean force = ctx.getSharedPreferences("andromarchy_settings", MODE_PRIVATE)
+                    .getBoolean(FORCE_SOFTWARE, false);
+            softwareRendering = !BuildConfig.COMPATIBLE && (force || !canOpenKgsl());
+            Log.i(TAG, "Display backend: " + (softwareRendering ? "software" : "KGSL"));
+        }
+        return softwareRendering;
+    }
+
+    private static boolean canOpenKgsl() {
+        try {
+            Os.close(Os.open("/dev/kgsl-3d0", OsConstants.O_RDWR | OsConstants.O_CLOEXEC, 0));
+            return true;
+        } catch (ErrnoException e) {
+            return false;
+        }
     }
 
     /** True once the Arch rootfs (built by build/build-rootfs.sh) is in place. */
@@ -168,8 +194,9 @@ public class SessionService extends Service {
                 + " exec gnome-keyring-daemon --foreground --components=secrets < /dev/null"), archEnv(run, sock));
 
         // 2c. Hardware video (termux-va, third_party/): decodes and encodes with MediaCodec for the VA-API bridge.
-        spawn("termux-va", List.of(libDir + "/libtermuxva.so", "--sock", new File(run, "termux-va.sock").getPath()),
-                null);
+        if (!softwareRendering(this))
+            spawn("termux-va", List.of(libDir + "/libtermuxva.so", "--sock", new File(run, "termux-va.sock").getPath()),
+                    null);
 
         // 3. Sound: Hyprland's Andromarchy backend creates PipeWire nodes, so the stack must exist (it reconnects anyway).
         //    wireplumber and pipewire-pulse give up when PipeWire is not up yet (a cold first start): they wait for its
@@ -224,7 +251,9 @@ public class SessionService extends Service {
         env.put("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=" + new File(run, "system_bus").getPath());
         // Hardware video: VA-API through Mesa's termuxva bridge to the termux-va daemon (MediaCodec), when the
         // rootfs's Mesa has the bridge.
-        if (new File(rootfs(this), "usr/lib/dri/termuxva_drv_video.so").exists()) {
+        if (softwareRendering(this)) {
+            env.put("ARCH_GPU", "software");
+        } else if (new File(rootfs(this), "usr/lib/dri/termuxva_drv_video.so").exists()) {
             env.put("LIBVA_DRIVER_NAME", "termuxva");
             env.put("TERMUX_VA_BRIDGE", "1");
             env.put("TERMUX_VA_GPU_BACKEND", "kgsl");

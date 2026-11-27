@@ -6,7 +6,6 @@
 <title>Andromarchy</title>
 <!-- Design: splash.html (repo root). Offline: no CDN; the rootfs's JetBrains Mono when it is there. -->
 <style>
-  @font-face { font-family: 'JBM'; src: url('file:///data/data/andro.marchy/files/rootfs/usr/share/fonts/TTF/JetBrainsMonoNerdFont-Regular.ttf'); }
   @font-face { font-family: 'JBM'; font-weight: bold; src: url('file:///data/data/andro.marchy/files/rootfs/usr/share/fonts/TTF/JetBrainsMonoNerdFont-Bold.ttf'); }
   /* Omarchy Font by Mark Cuda (name table: "Free to use, share and modify. Not affiliated with Omarchy or 37signals.") */
   @font-face { font-family: 'OmarchyFont'; src: url('omarchy-font.ttf'); }
@@ -75,6 +74,16 @@
     <div class="hint">TOUCH TO SKIP</div>
   </footer>
 <script>
+  if (typeof A !== 'undefined') {
+    const fontDirectory = A.fontDirectory();
+    const faces = document.createElement('style');
+    faces.textContent = `
+      @font-face { font-family: JBM; src: url('${fontDirectory}/JetBrainsMonoNerdFont-Regular.ttf'); }
+      @font-face { font-family: JBM; font-weight: bold; src: url('${fontDirectory}/JetBrainsMonoNerdFont-Bold.ttf'); }
+    `;
+    document.head.append(faces);
+  }
+
   // A (Java, SplashScreen): info() once, then state() = {step, steps, msg} from the session's real progress.
   const info = JSON.parse(A.info());
   ver.textContent = 'v' + info.version; kernel.textContent = info.kernel.split('-').slice(0, 2).join('-'); mem.textContent = info.mem; soc.textContent = info.soc;

@@ -14,7 +14,7 @@ public final class Native {
     private Native() {}
 
     public static native void nativeConfigure(String socketPath, boolean useRoot,
-                                              String helperPath, String bridgePath);
+                                              String helperPath, String bridgePath, boolean software);
     public static native void nativeSetCompatibleMode(boolean enabled);
     public static native void nativeSetCompatibleFd(int fd);
 

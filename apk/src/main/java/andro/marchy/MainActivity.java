@@ -84,7 +84,7 @@ public class MainActivity extends Activity
     // the AAudio playback stream while this window is in the foreground.
     private AudioManager mAudioManager;
     private AudioFocusRequest mAudioFocusRequest;
-    private static final String DEFAULT_SOCKET_PATH = "/data/data/andro.marchy/files/run/andromarchy/display_daemon.sock";
+    private static final String LEGACY_SOCKET_PATH = "/data/data/andro.marchy/files/run/andromarchy/display_daemon.sock";
     private static final String KEY_ACCESSIBILITY_ENABLED = "accessibility_key_intercept";
     private static final String KEY_EXTRA_KEYS_ENABLED = "extra_keys_bar";
     private static final String KEY_AUTO_SHOW_EXTRA_KEYS = "auto_show_extra_keys";
@@ -232,14 +232,15 @@ public class MainActivity extends Activity
     // Termux-side Binder bridge instead of calling connect() from this UID.
     private void applyConnectionConfig() {
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        String sock = prefs.getString(KEY_SOCKET_PATH, DEFAULT_SOCKET_PATH);
-        if (sock == null || sock.trim().isEmpty())
-            sock = DEFAULT_SOCKET_PATH;
+        String defaultSocket = SessionService.daemonSocket(this).getPath();
+        String sock = prefs.getString(KEY_SOCKET_PATH, defaultSocket).trim();
+        if (sock.isEmpty() || sock.equals(LEGACY_SOCKET_PATH))
+            sock = defaultSocket;
         boolean useRoot = prefs.getBoolean(KEY_USE_ROOT, false);
         String helperPath = getApplicationInfo().nativeLibraryDir + "/libfdhelper.so";
         String bridgePath = getCacheDir().getAbsolutePath() + "/andromarchy_fdbridge.sock";
         Native.nativeSetCompatibleMode(BuildConfig.COMPATIBLE);
-        Native.nativeConfigure(sock.trim(), useRoot, helperPath, bridgePath);
+        Native.nativeConfigure(sock, useRoot, helperPath, bridgePath, SessionService.softwareRendering(this));
         if (BuildConfig.COMPATIBLE)
             attachCompatibleFd();
         int customW = prefs.getInt("custom_width", 0);
@@ -325,6 +326,8 @@ public class MainActivity extends Activity
         getWindow().setDecorFitsSystemWindows(false);
 
         surfaceView = new SurfaceView(this);
+        if (SessionService.softwareRendering(this))
+            surfaceView.getHolder().setFormat(android.graphics.PixelFormat.RGBA_8888);
         surfaceView.setFocusable(true);
         surfaceView.setFocusableInTouchMode(true);
         surfaceView.setOnDragListener(new DropTarget(this)); // Android drag and drop -> ~/Downloads / clipboard
@@ -1037,6 +1040,10 @@ public class MainActivity extends Activity
 
     @Override
     public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+        // A native buffer format change can report the same layout size on One UI.
+        // Preserve the negotiated frame and input channels until the surface actually resizes.
+        if (surfaceReady && width == viewWidth && height == viewHeight && SessionService.softwareRendering(this))
+            return;
         Log.i(TAG, "surfaceChanged: " + width + "x" + height);
         viewWidth = width;
         viewHeight = height;
