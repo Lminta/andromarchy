@@ -11,6 +11,11 @@ set -uo pipefail
 conf=/root/.config/andromarchy/setup.conf
 done_mark=/root/.local/state/andromarchy/first-boot.done
 
+# Reconcile the guest's managed command paths even after initial setup.
+if [[ -x /opt/lotfix/install-command-shims ]]; then
+  /opt/lotfix/install-command-shims || exit 1
+fi
+
 # Language: glibc reads locales from LOCPATH directories (no locale-archive), one per locale. Compile Android's.
 loc=${LANG:-C.UTF-8}
 if [[ $loc != C.UTF-8 && ! -d /usr/lib/locale/$loc ]]; then

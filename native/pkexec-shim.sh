@@ -3,10 +3,10 @@
 # through it get the same fake root as sudo (native/sudo-shim.sh).
 while [ $# -gt 0 ]; do
   case $1 in
-    --user) shift 2 ;;
+    --user) shift 2 || exit 2 ;;
     --) shift; break ;;
     -*) shift ;; # --disable-internal-agent, --keep-cwd...
     *) break ;;
   esac
 done
-exec sudo "$@"
+exec /usr/local/bin/sudo -- "$@"

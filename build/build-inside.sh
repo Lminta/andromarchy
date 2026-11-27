@@ -140,10 +140,6 @@ install -m 755 $L/native/bwrap-shim.sh -D /usr/local/libexec/bwrap-legacy
 install -m 755 $L/native/bwrap-flatpak.py /usr/local/bin/bwrap  # Flatpak apps (trees + runtime glibc); others: legacy
 install -Dm 755 $L/native/flatpak-spawn.sh /usr/local/libexec/andromarchy-flatpak/flatpak-spawn # nested sandboxes, run directly
 install -m 755 $L/native/flatpak-fix-links.py /opt/lotfix/flatpak-fix-links.py
-# Flatpak runs bwrap from /usr/bin with an empty environment (no PATH): the stand-in there too, kept on updates.
-ln -sf /usr/local/bin/bwrap /usr/bin/bwrap
-grep -q "^NoExtract.*usr/bin/bwrap" /etc/pacman.conf ||
-  sed -i '/^\[options\]/a # Andromarchy: bubblewrap cannot run on Android (no user namespaces); /usr/bin/bwrap is our stand-in\nNoExtract = usr/bin/bwrap' /etc/pacman.conf
 install -m 755 $L/native/android-system-services.py /usr/local/bin/android-system-services
 install -m 755 $L/native/android-session-services.py /usr/local/bin/android-session-services
 # Linux -> Android requests (Wi-Fi panel, launching Android apps): the app watches run/android-request.
@@ -212,6 +208,8 @@ install -Dm 644 $L/native/zz-andromarchy-protect.hook /etc/pacman.d/hooks/zz-and
 install -Dm 644 $L/native/00-andromarchy-protect-save.hook /etc/pacman.d/hooks/00-andromarchy-protect-save.hook
 install -m 755 $L/native/andromarchy-keep-llvm.sh /usr/local/bin/andromarchy-keep-llvm
 install -Dm 644 $L/native/00-andromarchy-keep-llvm.hook /etc/pacman.d/hooks/00-andromarchy-keep-llvm.hook
+install -m 755 $L/native/install-command-shims.sh /opt/lotfix/install-command-shims
+/opt/lotfix/install-command-shims
 andromarchy-protect save
 
 rm -rf /tmp/mesa /tmp/fr /tmp/omarchy

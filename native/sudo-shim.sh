@@ -1,13 +1,33 @@
 #!/bin/bash
-# /usr/local/bin/sudo for Android/Andromarchy: there is no real root (setuid does not exist for apps), but pacman
+# sudo for Android/Andromarchy: there is no real root (setuid does not exist for apps), but pacman
 # and Omarchy's installers ("sudo pacman", yay, omarchy-pkg-*) only need to look like root. Run the command as fake
 # root, like `ARCH_ROOT=1 lotfix-run`: start faked (fakeroot over TCP, state kept in /var/lib/fakeroot.state) and
 # add libfakeroot to the preloads, between android-compat and fakechroot.
+unsupported_mode() {
+  echo 'sudo: sudoers queries and sudoedit are unavailable in Andromarchy' >&2
+  exit 1
+}
+
+[[ ${0##*/} != sudoedit ]] || unsupported_mode
 while [ $# -gt 0 ]; do
   case $1 in
-    -u|-g|-p|-C|-h|-r|-t|-U|-D|-T|-R) shift 2 ;;
     --) shift; break ;;
-    -*) shift ;; # -v, -n, -E, -S...: nothing to do
+    --edit|--list) unsupported_mode ;;
+    --user|--group|--prompt|--close-from|--host|--role|--type|--other-user|--chdir|--command-timeout|--chroot)
+      shift 2 || exit 2 ;;
+    --*) shift ;;
+    -?*)
+      flags=${1#-}
+      shift
+      while [[ -n $flags ]]; do
+        case ${flags:0:1} in
+          e|l) unsupported_mode ;;
+          u|g|p|C|h|r|t|U|D|T|R)
+            if [[ ${#flags} == 1 ]]; then shift || exit 2; fi
+            break ;;
+        esac
+        flags=${flags:1}
+      done ;;
     *) break ;;
   esac
 done

@@ -20,13 +20,6 @@ if ! grep -Fxq "$abi_holds" /etc/pacman.conf; then
   sed -i "/^\[options\]$/a $abi_holds" /etc/pacman.conf
 fi
 
-# The guest launcher supplies library paths directly. Static Arch ldconfig
-# bypasses fakechroot and tries to update Android's /etc/ld.so.cache.
-if ! grep -Eq '^NoExtract[[:space:]]*=.*[[:space:]]usr/bin/ldconfig([[:space:]]|$)' /etc/pacman.conf; then
-  sed -i '/^\[options\]$/a NoExtract = usr/bin/ldconfig' /etc/pacman.conf
-fi
-ln -sfn true /usr/bin/ldconfig
-
 # Our pinned Hyprland has no misc:bell_sound: Omarchy setting it put a config error bar on the desktop.
 sed -i '/^ *bell_sound = /d' "$O/default/hypr/looknfeel.lua"
 
