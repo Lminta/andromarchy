@@ -71,7 +71,9 @@ Measured on the physical Tab S10 FE under Android user 0 with the same animated 
 | Damage tracking with retained buffer | 1440×900 | llvmpipe | 30.4–39.8 | 33.3–33.5 ms |
 | Damage tracking with retained buffer | 1440×900 | VirGL | 29.1–37.0 | 33.2–44.3 ms |
 
-The first frame after reconnect or resize still repaints the display. Later frames can use Hyprland's damage tracking because the single shared-memory buffer retains its contents. At 1440×900 the compositor handles 61% fewer pixels per frame. In the Android app, open **Settings → Display → Display Resolution** and select **Screen × 0.625 (Performance)**. On the Tab S10 FE this selects 1440×900 for a smoother desktop at lower sharpness.
+These earlier measurements include an experimental retained-buffer path. On user 10 it caused missing Foot windows and partially drawn borders, so Andromarchy 1.0.3 restored full repaints of the software output. In the same 960×540 workload, user 10 measured 23.9 FPS on 1.0.2 at 1440×900. The corrected build measured 19.9 FPS shortly after startup and 34.0 FPS on a repeat at 1440×900. At 1152×720 it measured 48.4 FPS with a 22.3 ms 95th-percentile frame interval. Both test terminals rendered visibly with full borders after the packaged fix.
+
+In **Settings → Display → Display Resolution**, **Screen × 0.5** selects 1152×720 on the Tab S10 FE. **Screen × 0.625 (Performance)** selects 1440×900 for greater sharpness.
 
 The [Wayland FPS probe](../probes/wayland-fps.c) prints client swaps per second and the monotonic start and end nanoseconds used to filter `dumpsys SurfaceFlinger --latency`. Use the second timestamp column for actual presents. Client swaps can outnumber Android presents. Fullscreen games and different window sizes can produce different results.
 
