@@ -55,3 +55,22 @@ On Android user 0, a touchscreen tap switched Omarchy workspaces, and Android ke
 In the guest, run `andromarchy-virgl PROGRAM [ARGS...]` to opt in. The desktop compositor continues to use llvmpipe. Use the regular application launcher for software rendering.
 
 On the Tab S10 FE the guest reported `virgl (ANGLE ((Samsung Xclipse 540) on Vulkan 1.3.279))` and OpenGL ES 3.1. A glibc GLES program cleared an EGL pbuffer to magenta and read back RGBA 255, 0, 255, 255. A separate SDL Wayland client displayed the same color and completed 180 buffer swaps against the packaged server. Guest Vulkan and hardware-accelerated Hyprland remain unverified.
+
+## Desktop frame rate
+
+Measured on the physical Tab S10 FE under Android user 0 with the same animated 960×540 SDL Wayland client. The client requested swap interval 1. Its first three seconds were warm-up. Over the next eight seconds, ADB sampled the SurfaceFlinger latency history for the Andromarchy SurfaceView. The table counts unique Android presentation timestamps within that interval.
+
+| Compositor build | Output resolution | App renderer | Presented FPS | 95th-percentile frame interval |
+| --- | --- | --- | ---: | ---: |
+| Full repaint on every frame | 2304×1440 | llvmpipe | 11.5 | 88.6 ms |
+| Full repaint on every frame | 2304×1440 | VirGL | 11.4 | 88.7 ms |
+| Damage tracking with retained buffer | 2304×1440 | llvmpipe | 19.1–20.0 | 55.4–55.5 ms |
+| Damage tracking with retained buffer | 2304×1440 | VirGL | 21.9 | 55.4 ms |
+| Damage tracking with retained buffer | 1440×900 | llvmpipe | 30.4 | 33.5 ms |
+| Damage tracking with retained buffer | 1440×900 | VirGL | 37.0 | 33.2 ms |
+
+The first frame after reconnect or resize still repaints the display. Later frames can use Hyprland's damage tracking because the single shared-memory buffer retains its contents. At 1440×900 the compositor handles 61% fewer pixels per frame. Set **Display Resolution** to 1440×900 in the Android app for a smoother desktop at lower sharpness.
+
+The [Wayland FPS probe](../probes/wayland-fps.c) prints client swaps per second and the monotonic start and end nanoseconds used to filter `dumpsys SurfaceFlinger --latency`. Use the second timestamp column for actual presents. Client swaps can outnumber Android presents. Fullscreen games and different window sizes can produce different results.
+
+Experimental partial GL readback had little effect at native resolution. Starting Hyprland through VirGL reached 23.9 FPS with the llvmpipe test client, with a 110.7 ms 95th-percentile frame interval. The experiment was reverted because the frame pacing was less consistent. Hyprland still transfers frames through shared memory, and the Android consumer copies each full frame into its NativeWindow. A useful follow-up is to measure copying only changed regions into the Android surface or prototype a GPU compositor that presents Android hardware buffers directly.
