@@ -5,14 +5,21 @@
 #include <GLES2/gl2ext.h>
 #include <android/hardware_buffer.h>
 #include <android/log.h>
+#include <android/native_window.h>
+#include <android/surface_control.h>
+#include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef ANDROMARCHY_SURFACE_PROBE
+#include <android/native_window_jni.h>
+#endif
 
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "AndromarchyGpuProbe", __VA_ARGS__)
+#define BUFFER_SIZE 64
 
 static PFNEGLCREATESYNCKHRPROC create_sync;
 static PFNEGLDESTROYSYNCKHRPROC destroy_sync;
@@ -73,7 +80,7 @@ static int wait_for_producer(EGLDisplay display, int socket)
     return waited == EGL_TRUE ? 0 : -1;
 }
 
-static int send_buffer(EGLDisplay display, int socket, AHardwareBuffer *buffer)
+static int export_fence(EGLDisplay display)
 {
     EGLSyncKHR sync = create_sync(display, EGL_SYNC_NATIVE_FENCE_ANDROID, NULL);
     if (sync == EGL_NO_SYNC_KHR)
@@ -82,6 +89,12 @@ static int send_buffer(EGLDisplay display, int socket, AHardwareBuffer *buffer)
     glFlush();
     int fence = duplicate_fence(display, sync);
     destroy_sync(display, sync);
+    return fence;
+}
+
+static int send_buffer(EGLDisplay display, int socket, AHardwareBuffer *buffer)
+{
+    int fence = export_fence(display);
     if (fence < 0)
         return -1;
 
@@ -92,7 +105,57 @@ static int send_buffer(EGLDisplay display, int socket, AHardwareBuffer *buffer)
     return result;
 }
 
-static int probe_android_egl(int socket, int receiver)
+static void on_presented(void *context, ASurfaceTransactionStats *stats)
+{
+    (void)context;
+    long long latch = ASurfaceTransactionStats_getLatchTime(stats);
+    int fence = ASurfaceTransactionStats_getPresentFenceFd(stats);
+    if (fence < 0) {
+        LOG("Surface transaction latched at %lld ns; no present fence", latch);
+        return;
+    }
+
+    struct pollfd fd = { .fd = fence, .events = POLLIN };
+    int result = poll(&fd, 1, 1000);
+    LOG("Surface present fence %s, latch %lld ns",
+        result > 0 && (fd.revents & POLLIN) ? "signalled" : "did not signal", latch);
+    close(fence);
+}
+
+static int present_buffer(EGLDisplay display, ANativeWindow *window, AHardwareBuffer *buffer)
+{
+    const ARect source = { .right = BUFFER_SIZE, .bottom = BUFFER_SIZE };
+    const ARect destination = {
+        .right = ANativeWindow_getWidth(window),
+        .bottom = ANativeWindow_getHeight(window),
+    };
+    if (destination.right <= 0 || destination.bottom <= 0)
+        return -1;
+
+    ASurfaceControl *layer = ASurfaceControl_createFromWindow(window, "Andromarchy GPU probe");
+    if (!layer)
+        return -1;
+    ASurfaceTransaction *transaction = ASurfaceTransaction_create();
+    int result = -1;
+    if (transaction) {
+        int fence = export_fence(display);
+        if (fence >= 0) {
+            /* SurfaceFlinger waits on the acquire fence and owns the FD. */
+            ASurfaceTransaction_setBuffer(transaction, layer, buffer, fence);
+            ASurfaceTransaction_setGeometry(transaction, layer, &source, &destination, 0);
+            ASurfaceTransaction_setVisibility(transaction, layer, ASURFACE_TRANSACTION_VISIBILITY_SHOW);
+            ASurfaceTransaction_setOnComplete(transaction, NULL, on_presented);
+            ASurfaceTransaction_apply(transaction);
+            result = 0;
+        }
+        ASurfaceTransaction_delete(transaction);
+    }
+    /* The child layer belongs to the window's surface tree after submission. */
+    ASurfaceControl_release(layer);
+    return result;
+}
+
+static int probe_android_egl(int socket, int receiver, ANativeWindow *window)
 {
     EGLDisplay display = eglGetCurrentDisplay();
 
@@ -100,7 +163,7 @@ static int probe_android_egl(int socket, int receiver)
     LOG("GL renderer: %s", glGetString(GL_RENDERER));
 
     const AHardwareBuffer_Desc desc = {
-        .width = 64, .height = 64, .layers = 1,
+        .width = BUFFER_SIZE, .height = BUFFER_SIZE, .layers = 1,
         .format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM,
         .usage = AHARDWAREBUFFER_USAGE_GPU_FRAMEBUFFER | AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE,
     };
@@ -135,10 +198,17 @@ static int probe_android_egl(int socket, int receiver)
     } else if (!receiver) {
         glClearColor(1, 0, 1, 1);
         glClear(GL_COLOR_BUFFER_BIT);
-        if (glGetError() == GL_NO_ERROR && send_buffer(display, socket, buffer) == 0)
-            result = 0;
-        else
-            fprintf(stderr, "Could not send rendered buffer and fence\n");
+        if (window) {
+            glEnable(GL_SCISSOR_TEST);
+            glScissor(0, 0, BUFFER_SIZE / 2, BUFFER_SIZE);
+            glClearColor(0, 1, 0, 1);
+            glClear(GL_COLOR_BUFFER_BIT);
+            glDisable(GL_SCISSOR_TEST);
+        }
+        if (glGetError() == GL_NO_ERROR)
+            result = window ? present_buffer(display, window, buffer) : send_buffer(display, socket, buffer);
+        if (result != 0)
+            LOG("Could not submit rendered buffer and fence: EGL 0x%x", eglGetError());
     } else if (wait_for_producer(display, socket) == 0) {
         uint8_t rgba[4] = {0};
         glReadPixels(32, 32, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
@@ -157,7 +227,7 @@ static int probe_android_egl(int socket, int receiver)
     return result;
 }
 
-static int run_probe(int socket, int receiver)
+static int run_probe(int socket, int receiver, ANativeWindow *window)
 {
     EGLDisplay d = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     if (d == EGL_NO_DISPLAY || !eglInitialize(d, NULL, NULL)) {
@@ -169,12 +239,19 @@ static int run_probe(int socket, int receiver)
     EGLint surface_attrs[] = {EGL_WIDTH, 64, EGL_HEIGHT, 64, EGL_NONE};
     EGLConfig cfg;
     EGLint count;
-    if (!eglChooseConfig(d, attrs, &cfg, 1, &count) || count == 0)
+    if (!eglChooseConfig(d, attrs, &cfg, 1, &count) || count == 0) {
+        eglTerminate(d);
         return 2;
+    }
     EGLContext ctx = eglCreateContext(d, cfg, EGL_NO_CONTEXT, ctx_attrs);
     EGLSurface surface = eglCreatePbufferSurface(d, cfg, surface_attrs);
     if (ctx == EGL_NO_CONTEXT || surface == EGL_NO_SURFACE || !eglMakeCurrent(d, surface, surface, ctx)) {
         fprintf(stderr, "EGL context setup: 0x%x\n", eglGetError());
+        if (surface != EGL_NO_SURFACE)
+            eglDestroySurface(d, surface);
+        if (ctx != EGL_NO_CONTEXT)
+            eglDestroyContext(d, ctx);
+        eglTerminate(d);
         return 3;
     }
     create_sync = (PFNEGLCREATESYNCKHRPROC)eglGetProcAddress("eglCreateSyncKHR");
@@ -188,7 +265,7 @@ static int run_probe(int socket, int receiver)
     int status = 1;
     if (create_sync && destroy_sync && wait_sync && duplicate_fence && create_image &&
             destroy_image && native_client_buffer && image_storage)
-        status = probe_android_egl(socket, receiver);
+        status = probe_android_egl(socket, receiver, window);
     else
         fprintf(stderr, "Required EGL image or fence entry points are unavailable\n");
     eglMakeCurrent(d, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
@@ -198,6 +275,20 @@ static int run_probe(int socket, int receiver)
     return status;
 }
 
+#ifdef ANDROMARCHY_SURFACE_PROBE
+JNIEXPORT jint JNICALL Java_andro_marchy_GpuSurfaceProbeActivity_present(
+        JNIEnv *env, jclass clazz, jobject surface)
+{
+    (void)clazz;
+    ANativeWindow *window = ANativeWindow_fromSurface(env, surface);
+    if (!window)
+        return 1;
+    int result = run_probe(-1, 0, window);
+    ANativeWindow_release(window);
+    LOG("Surface probe submission: %s", result == 0 ? "passed" : "failed");
+    return result;
+}
+#else
 int main(void)
 {
     int sockets[2];
@@ -216,13 +307,13 @@ int main(void)
     alarm(15);
     if (producer == 0) {
         close(sockets[0]);
-        int result = run_probe(sockets[1], 0);
+        int result = run_probe(sockets[1], 0, NULL);
         close(sockets[1]);
         _exit(result);
     }
 
     close(sockets[1]);
-    int result = run_probe(sockets[0], 1);
+    int result = run_probe(sockets[0], 1, NULL);
     close(sockets[0]);
     int status;
     if (waitpid(producer, &status, 0) != producer || !WIFEXITED(status) || WEXITSTATUS(status) != 0)
@@ -230,3 +321,4 @@ int main(void)
     printf("Cross-process Android GPU buffer probe: %s\n", result == 0 ? "passed" : "failed");
     return result;
 }
+#endif

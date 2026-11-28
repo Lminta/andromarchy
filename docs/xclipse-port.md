@@ -12,9 +12,12 @@ The test device is an SM-X520 (Exynos 1580, firmware identifier `s5e8855`) runni
 
 - The v1.0.1 release rootfs passed its published SHA-256 check, then was extracted into the app's private files for user 10. `liblotfixrun.so` under `run-as` executed ARM64 Arch programs with UID 1010365. Git 2.56.0 initialized, wrote and committed to a temporary guest repository. The stock Mesa fork reported llvmpipe with `MESA_LOADER_DRIVER_OVERRIDE=swrast` and `LIBGL_KOPPER_DISABLE=1`.
 - The initial Bionic EGL probe ran under the same app UID (SELinux `runas_app`). It opened both render nodes and received permission denied on the system DMA heap. Its GLES 3.2 context used Samsung ANGLE and rendered the expected pixels into an AHardwareBuffer.
-- The [cross-process EGL probe](../probes/android-egl.c) passed under Android user 10 on the Galaxy Tab S10 FE. The producer rendered to an AHardwareBuffer and sent the handle and a native fence over a Unix socket. The receiver imported the same buffer into its own EGL context, queued a GPU wait on the fence, and read back the expected RGBA bytes `255 0 255 255`. The readback verifies the handoff. Presentation to an Android Surface and Hyprland integration still need testing.
+- The [cross-process EGL probe](../probes/android-egl.c) passed under Android user 10 on the Galaxy Tab S10 FE. The producer rendered to an AHardwareBuffer and sent the handle and a native fence over a Unix socket. The receiver imported the same buffer into its own EGL context, queued a GPU wait on the fence, and read back the expected RGBA bytes `255 0 255 255`. The readback verifies the handoff.
+- The same probe also passed its debug APK Surface mode on user 10. It rendered a green and magenta pattern with Samsung ANGLE on Xclipse 540, submitted the AHardwareBuffer and its acquire fence directly to SurfaceFlinger with the NDK SurfaceControl API, and received a signalled present fence. The display capture showed both halves. The app performed no CPU readback or per-pixel copy for that submission. This is a single-frame Android-side test. Hyprland integration, buffer reuse across frames, and performance still need validation.
 
 Compile the probe with the NDK's `aarch64-linux-android30-clang` and link `-lEGL -lGLESv3 -landroid -llog`. Run the binary from the private files of the debuggable APK using `run-as andro.marchy --user 10`. Read the `AndromarchyGpuProbe` logcat tag for results.
+
+To repeat the presentation test, install a debug APK on user 10, unlock that user, and run `adb shell am start -W --user 10 -n andro.marchy/.GpuSurfaceProbeActivity`. Check the two-color test window and the present fence in `adb logcat -s AndromarchyGpuProbe`.
 
 ## Qualcomm dependencies
 

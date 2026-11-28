@@ -116,6 +116,11 @@ android {
         debug {
             if (signingFile) signingConfig = signingConfigs.andromarchy
             if (isolatedInstall) applicationIdSuffix ".setup"
+            externalNativeBuild {
+                cmake {
+                    arguments "-DANDROMARCHY_SURFACE_PROBE=ON"
+                }
+            }
         }
     }
 
