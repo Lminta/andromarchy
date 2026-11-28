@@ -1042,6 +1042,12 @@ public class MainActivity extends Activity
 
     @Override
     public void surfaceCreated(SurfaceHolder holder) {
+        if (BuildConfig.DEBUG && new File(SessionService.runDir(this), "debug-virgl-capture").delete()) {
+            System.loadLibrary("andromarchy_gpu_probe");
+            Surface surface = holder.getSurface();
+            String path = new File(getFilesDir(), "gpu-frame-probe.sock").getPath();
+            new Thread(() -> Native.nativeListenForGpuFrame(surface, path), "gpu-desktop-capture").start();
+        }
     }
 
     @Override

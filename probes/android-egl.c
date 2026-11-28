@@ -479,7 +479,7 @@ static int receive_and_present(int socket, ANativeWindow *window)
     return result;
 }
 
-JNIEXPORT jint JNICALL Java_andro_marchy_GpuSurfaceProbeActivity_listenForFrame(
+JNIEXPORT jint JNICALL Java_andro_marchy_Native_nativeListenForGpuFrame(
         JNIEnv *env, jclass clazz, jobject surface, jstring socket_path)
 {
     (void)clazz;
