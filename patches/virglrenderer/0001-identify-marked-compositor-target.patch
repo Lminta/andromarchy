@@ -1,0 +1,25 @@
+--- a/src/vrend/vrend_renderer.c
++++ b/src/vrend/vrend_renderer.c
+@@ -13762,6 +13762,22 @@
+ 
+ void vrend_context_emit_string_marker(struct vrend_context *ctx, GLsizei length, const char * message)
+ {
++#ifdef __ANDROID__
++    static const char present_marker[] = "ANDROMARCHY_PRESENT_V1";
++    if (length == sizeof(present_marker) - 1 &&
++        memcmp(message, present_marker, sizeof(present_marker) - 1) == 0 &&
++        getenv("ANDROMARCHY_VIRGL_FRAME_MARKER")) {
++       const struct vrend_sub_context *sub = ctx->sub;
++       if (sub && sub->nr_cbufs > 0 && sub->surf[0]) {
++          const struct vrend_surface *color = sub->surf[0];
++          virgl_error("Andromarchy frame: framebuffer %u, texture %u, %ux%u\n",
++                      sub->fb_id, color->gl_id,
++                      u_minify(color->texture->base.width0, color->level),
++                      u_minify(color->texture->base.height0, color->level));
++       }
++       return;
++    }
++#endif
+     VREND_DEBUG(dbg_khr, ctx, "MARKER: '%.*s'\n", length, message);
+ 
+ #ifdef ENABLE_TRACING
