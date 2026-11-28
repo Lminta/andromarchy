@@ -6,7 +6,7 @@
   <img src="docs/images/andromarchy-wordmark.png" alt="ANDROMARCHY" width="285">
 </p>
 
-**Galaxy Tab S10 FE release** [Andromarchy 1.1.2](https://github.com/Lminta/andromarchy_Xclipse/releases/tag/v1.1.2) | [Download the ARM64 APK](https://github.com/Lminta/andromarchy_Xclipse/releases/download/v1.1.2/Andromarchy-1.1.2.apk) | [Xclipse setup and documentation](https://github.com/Lminta/andromarchy_Xclipse/blob/feature/xclipse-support/README.md)
+**Galaxy Tab S10 FE release** [Andromarchy 1.1.3](https://github.com/Lminta/andromarchy_Xclipse/releases/tag/v1.1.3) | [Download the ARM64 APK](https://github.com/Lminta/andromarchy_Xclipse/releases/download/v1.1.3/Andromarchy-1.1.3.apk) | [Xclipse setup and documentation](https://github.com/Lminta/andromarchy_Xclipse/blob/feature/xclipse-support/README.md)
 
 
 # Andromarchy
