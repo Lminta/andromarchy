@@ -353,6 +353,15 @@ public class SettingsActivity extends Activity {
     private void showGeneralPage() {
         currentPage = Page.GENERAL;
         LinearLayout root = newPage(R.string.cat_general_title);
+        if (SessionService.started) {
+            Button stop = new Button(this);
+            stop.setText(R.string.stop_linux);
+            stop.setOnClickListener(view -> {
+                SessionService.stop(this);
+                finish();
+            });
+            root.addView(stop);
+        }
         buildNotificationSection(root);
         buildUserActionsSection(root);
         setContent(root);

@@ -41,10 +41,12 @@ import java.util.Map;
 public class SessionService extends Service {
     private static final String TAG = "Andromarchy";
     private static final String CHANNEL = "session";
-    private static final int NOTIFICATION_ID = 1;
+    private static final int NOTIFICATION_ID = 2;
+    private static final String ACTION_STOP = "andro.marchy.STOP_LINUX";
 
     private final List<Process> processes = new ArrayList<>();
     private PowerManager.WakeLock wakeLock;
+    private boolean stopping;
 
     public static File rootfs(Context ctx) {
         return new File(ctx.getFilesDir(), "rootfs");
@@ -96,6 +98,11 @@ public class SessionService extends Service {
         ctx.startForegroundService(new Intent(ctx, SessionService.class));
     }
 
+    static void stop(Context ctx) {
+        if (started)
+            ctx.startService(new Intent(ctx, SessionService.class).setAction(ACTION_STOP));
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
@@ -105,11 +112,14 @@ public class SessionService extends Service {
         nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Session", NotificationManager.IMPORTANCE_LOW));
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
                 PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent stop = PendingIntent.getService(this, 0, new Intent(this, SessionService.class)
+                .setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE);
         Notification n = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_menu_view)
                 .setContentTitle("Andromarchy")
                 .setContentText("Omarchy session running")
                 .setContentIntent(open)
+                .addAction(new Notification.Action.Builder(null, getText(R.string.stop_linux), stop).build())
                 .setOngoing(true)
                 .build();
         startForeground(NOTIFICATION_ID, n);
@@ -143,7 +153,51 @@ public class SessionService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && ACTION_STOP.equals(intent.getAction())) {
+            if (!stopping) {
+                stopping = true;
+                MainActivity main = MainActivity.sInstance;
+                if (main != null)
+                    main.finishAndRemoveTask();
+                new Thread(() -> {
+                    signalGuestProcesses(OsConstants.SIGTERM);
+                    for (Process process : processes)
+                        process.destroy();
+                    try {
+                        Thread.sleep(1500);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    signalGuestProcesses(OsConstants.SIGKILL);
+                    for (Process process : processes)
+                        if (process.isAlive())
+                            process.destroyForcibly();
+                    stopSelf();
+                }, "stop-linux").start();
+            }
+            return START_NOT_STICKY;
+        }
         return START_STICKY; // the processes belong to this service: started once, in onCreate
+    }
+
+    private void signalGuestProcesses(int signal) {
+        File[] entries = new File("/proc").listFiles();
+        if (entries == null)
+            return;
+        String root = rootfs(this).getPath() + "/";
+        String run = runDir(this).getPath() + "/";
+        for (File entry : entries) {
+            try {
+                int pid = Integer.parseInt(entry.getName());
+                if (Os.stat(entry.getPath()).st_uid != android.os.Process.myUid())
+                    continue;
+                String executable = Os.readlink(new File(entry, "exe").getPath());
+                if (executable.startsWith(root) || executable.startsWith(run))
+                    Os.kill(pid, signal);
+            } catch (NumberFormatException | ErrnoException ignored) {
+                // A kernel entry, a process outside this app's view, or a process that just exited.
+            }
+        }
     }
 
     private void startSession() throws IOException {
@@ -406,6 +460,7 @@ public class SessionService extends Service {
 
     @Override
     public void onDestroy() {
+        started = false;
         unregisterReceiver(battery);
         getSystemService(ConnectivityManager.class).unregisterNetworkCallback(network);
         requests.stopWatching();
@@ -414,6 +469,7 @@ public class SessionService extends Service {
             p.destroy();
         if (wakeLock != null && wakeLock.isHeld())
             wakeLock.release();
+        stopForeground(STOP_FOREGROUND_REMOVE);
         super.onDestroy();
     }
 
