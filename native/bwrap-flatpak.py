@@ -510,7 +510,7 @@ def main():
             except OSError:
                 pass
         libpath = ":".join(first + [T + p for p in dict.fromkeys(libdirs)] + last)
-        if gl:
+        if gl and not os.environ.get("ANDROMARCHY_SOFTWARE"):
             env.update(host_gl())
             # Our KGSL Mesa reports MESA_query_renderer "accelerated" = false (no DRM device behind it): Firefox-based
             # apps (Zotero, Thunderbird) read that as software and turn GPU rendering off. Force it.
@@ -522,7 +522,8 @@ def main():
         compat = real("/opt/lotfix/android-compat.so")
         fc = real("/usr/lib/libfakeroot/fakechroot/libfakechroot.so")
         for k in ("ANDROMARCHY", "ANDROMARCHY_NO_DRM_DEVICE", "TURNIP_KMD", "FD_FORCE_KGSL", "MESA_LOADER_DRIVER_OVERRIDE",
-                  "GALLIUM_DRIVER", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "ANDROMARCHY_VENDOR",
+                  "GALLIUM_DRIVER", "ANDROMARCHY_SOFTWARE", "LIBGL_ALWAYS_SOFTWARE", "LIBGL_KOPPER_DISABLE",
+                  "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "ANDROMARCHY_VENDOR",
                   "ANDROMARCHY_MODEL", "TZ"):
             if k in os.environ and k not in env:
                 env[k] = os.environ[k]

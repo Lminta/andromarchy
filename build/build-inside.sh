@@ -68,10 +68,22 @@ install -Dm755 /tmp/squeekboard/build/src/squeekboard /opt/lotfix/squeekboard
 pacman -Rns --noconfirm rust
 
 
-# Omarchy.
+# Pin each guest build to the official stable release unless a ref was supplied.
+omarchy_repo=https://github.com/omacom/omarchy
+omarchy_ref=${OMARCHY_REF:-}
+if [[ -z $omarchy_ref ]]; then
+  release=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$omarchy_repo/releases/latest")
+  omarchy_ref=${release#"$omarchy_repo/releases/tag/"}
+  if [[ ! $omarchy_ref =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    printf 'Could not resolve a stable Omarchy release from %s\n' "$release" >&2
+    exit 1
+  fi
+fi
+printf 'Building the Android guest with Omarchy %s\n' "$omarchy_ref"
 rm -rf /tmp/omarchy
-rm -rf /tmp/omarchy && git clone -q --depth 1 ${OMARCHY_REF:+-b "$OMARCHY_REF"} https://github.com/basecamp/omarchy /tmp/omarchy
-git -C /tmp/omarchy log -1 --format='omarchy %H %cd' > /etc/lotfix-omarchy-version
+git clone -q --depth 1 --branch "$omarchy_ref" "$omarchy_repo.git" /tmp/omarchy
+printf 'Omarchy ref %s\n' "$omarchy_ref" > /etc/lotfix-omarchy-version
+git -C /tmp/omarchy log -1 --format='Omarchy commit %H%nCommit date %cI' >> /etc/lotfix-omarchy-version
 bash $L/omarchy/install-omarchy-android.sh /tmp/omarchy
 # systemctl without systemd (user services, Restart=), ahead of systemd's own in /usr/local/bin.
 bash $L/native/install-systemctl.sh
@@ -101,6 +113,7 @@ rm -rf /tmp/fc && mkdir -p /tmp/fc && curl -fsSL https://github.com/dex4er/fakec
 # Omarchy's "Install" menus use sudo and yay. No real root on Android: sudo runs commands as fake root
 # (native/sudo-shim.sh); yay is the upstream static aarch64 release (Go: works through go-syscalls).
 install -m 755 $L/native/sudo-shim.sh /usr/local/bin/sudo
+install -m 755 $L/native/fakeroot-run.sh /opt/lotfix/fakeroot-run
 # bubblewrap needs user namespaces (denied to apps): GTK's image loaders (glycin) and others run through it.
 install -m 755 $L/native/bwrap-shim.sh /usr/local/bin/bwrap
 # pkexec (polkit, setuid) -> the same fake root as sudo.
@@ -140,10 +153,6 @@ install -m 755 $L/native/bwrap-shim.sh -D /usr/local/libexec/bwrap-legacy
 install -m 755 $L/native/bwrap-flatpak.py /usr/local/bin/bwrap  # Flatpak apps (trees + runtime glibc); others: legacy
 install -Dm 755 $L/native/flatpak-spawn.sh /usr/local/libexec/andromarchy-flatpak/flatpak-spawn # nested sandboxes, run directly
 install -m 755 $L/native/flatpak-fix-links.py /opt/lotfix/flatpak-fix-links.py
-# Flatpak runs bwrap from /usr/bin with an empty environment (no PATH): the stand-in there too, kept on updates.
-ln -sf /usr/local/bin/bwrap /usr/bin/bwrap
-grep -q "^NoExtract.*usr/bin/bwrap" /etc/pacman.conf ||
-  sed -i '/^\[options\]/a # Andromarchy: bubblewrap cannot run on Android (no user namespaces); /usr/bin/bwrap is our stand-in\nNoExtract = usr/bin/bwrap' /etc/pacman.conf
 install -m 755 $L/native/android-system-services.py /usr/local/bin/android-system-services
 install -m 755 $L/native/android-session-services.py /usr/local/bin/android-session-services
 # Linux -> Android requests (Wi-Fi panel, launching Android apps): the app watches run/android-request.
@@ -151,6 +160,7 @@ install -m 755 $L/native/android-request.sh /usr/local/bin/android-request
 # First boot on the device (SessionService runs it: uid, machine-id, locale, setup form answers) and first session.
 install -m 755 $L/native/first-boot.sh /opt/lotfix/first-boot.sh
 install -m 755 $L/native/first-session.sh /opt/lotfix/first-session.sh
+install -m 755 $L/native/setup-software-store.sh /opt/lotfix/setup-software-store
 # Edit menu on a long touch press (the app writes to run/longpress).
 # No uwsm: "uwsm stop" (log out) -> a fresh session through the app.
 install -m 755 $L/native/uwsm-shim.sh /usr/local/bin/uwsm
@@ -207,10 +217,13 @@ rm -rf /root/.cargo /tmp/mesa-install.stamp
 install -m 755 $L/native/andromarchy-protect.py /usr/local/bin/andromarchy-protect
 install -m 755 $L/native/android-clipboard.sh /usr/local/bin/android-clipboard
 install -m 755 $L/native/andromarchy-selftest.sh /usr/local/bin/andromarchy-selftest
+install -m 755 $L/native/andromarchy-virgl.sh /usr/local/bin/andromarchy-virgl
 install -Dm 644 $L/native/zz-andromarchy-protect.hook /etc/pacman.d/hooks/zz-andromarchy-protect.hook
 install -Dm 644 $L/native/00-andromarchy-protect-save.hook /etc/pacman.d/hooks/00-andromarchy-protect-save.hook
 install -m 755 $L/native/andromarchy-keep-llvm.sh /usr/local/bin/andromarchy-keep-llvm
 install -Dm 644 $L/native/00-andromarchy-keep-llvm.hook /etc/pacman.d/hooks/00-andromarchy-keep-llvm.hook
+install -m 755 $L/native/install-command-shims.sh /opt/lotfix/install-command-shims
+/opt/lotfix/install-command-shims
 andromarchy-protect save
 
 rm -rf /tmp/mesa /tmp/fr /tmp/omarchy

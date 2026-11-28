@@ -4,7 +4,7 @@
 //   - fakechroot (LD_PRELOAD) makes the rootfs look like /, every exec goes back through the same loader,
 //   - android-compat.so fills the Android gaps, and with ARCH_ROOT=1 fakeroot (TCP) fakes uid 0.
 // Usage: [ARCH_ROOTFS=<dir>] [ARCH_ROOT=1] lotfix-run [bash args...]   e.g. lotfix-run -c 'pacman -Q'
-// Environment: ARCH_ROOTFS (required), ARCH_ROOT, ARCH_GPU=zink, ARCH_EXCLUDE_EXTRA, ARCH_LIBPATH_EXTRA, LANG.
+// Environment: ARCH_ROOTFS (required), ARCH_ROOT, ARCH_GPU=software|zink, ARCH_EXCLUDE_EXTRA, ARCH_LIBPATH_EXTRA, LANG.
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <errno.h>
@@ -52,6 +52,43 @@ static int env_is(const char *name, const char *value)
 {
     const char *v = getenv(name);
     return v && strcmp(v, value) == 0;
+}
+
+// Mise's atomic downloads and metadata updates mix direct Linux path
+// operations with glibc calls. Give both kinds the same real private paths.
+static void configure_mise(const char *root, const char *home)
+{
+    char excluded[LIST_SZ];
+    snprintf(excluded, sizeof excluded, "%s", getenv("FAKECHROOT_EXCLUDE_PATH"));
+    static const struct {
+        const char *variable;
+        const char *subdirectory;
+    } directories[] = {
+        {"MISE_CACHE_DIR", ".cache/mise"},
+        {"MISE_DOWNLOADS_DIR", ".local/share/mise/downloads"},
+        {"MISE_INSTALLS_DIR", ".local/share/mise/installs"},
+        {"MISE_STATE_DIR", ".local/state/mise"},
+    };
+    for (size_t i = 0; i < sizeof directories / sizeof directories[0]; i++) {
+        char path[PATH_SZ];
+        int len = snprintf(path, sizeof path, "%s%s/%s", root, home, directories[i].subdirectory);
+        size_t used = strlen(excluded);
+        if (len < 0 || (size_t)len >= sizeof path || used + (size_t)len + 2 > sizeof excluded)
+            return;
+        excluded[used] = ':';
+        memcpy(excluded + used + 1, path, len + 1);
+        setenv(directories[i].variable, path, 0);
+        if (!strcmp(directories[i].variable, "MISE_INSTALLS_DIR"))
+            setenv("MISE_SYSTEM_INSTALLS_DIR", path, 0);
+    }
+    setenv("FAKECHROOT_EXCLUDE_PATH", excluded, 1);
+    const char *runtime = getenv("XDG_RUNTIME_DIR");
+    if (runtime && runtime[0] == '/') {
+        char path[PATH_SZ];
+        int len = snprintf(path, sizeof path, "%s/mise-tmp", runtime);
+        if (len > 0 && (size_t)len < sizeof path && (mkdir(path, 0700) == 0 || is_dir(path)))
+            setenv("MISE_TMP_DIR", path, 0);
+    }
 }
 
 // We never use /etc/ld.so.cache (ldconfig is a no-op here), so the absolute dirs listed in /etc/ld.so.conf.d/*.conf
@@ -164,12 +201,32 @@ int main(int argc, char **argv)
     snprintf(libpath, sizeof libpath, "%s%s%s:%s", lx && *lx ? lx : "", lx && *lx ? ":" : "", G, libdirs);
     setenv("LD_LIBRARY_PATH", libpath, 1); // same libs for the first process (--library-path) and its children
 
-    setenv("PATH", "/root/.local/bin:/usr/local/bin:/usr/bin", 1);
-    setenv("HOME", "/root", 1);
-    // The app's account (first-boot.sh: "android", home /root); scripts expect USER (set -u installers). Not
-    // "root": apps warn about running as root (Zotero) or change their behaviour. sudo sets USER=root itself.
-    setenv("USER", "android", 1);
-    setenv("LOGNAME", "android", 1);
+    char account_path[PATH_SZ], username[64] = "android";
+    char guest_home[80] = "/root";
+    snprintf(account_path, sizeof account_path, "%s/account", L);
+    FILE *account = fopen(account_path, "r");
+    if (account) {
+        char name[64];
+        if (fgets(name, sizeof name, account)) {
+            name[strcspn(name, "\r\n")] = 0;
+            if (name[0] && strlen(name) == strspn(name, "abcdefghijklmnopqrstuvwxyz0123456789_-")) {
+                snprintf(username, sizeof username, "%s", name);
+                snprintf(guest_home, sizeof guest_home, "/home/%s", name);
+            }
+        }
+        fclose(account);
+    }
+    setf("PATH", "%s/.local/bin:/usr/local/bin:/usr/bin", guest_home);
+    setenv("HOME", guest_home, 1);
+    setenv("USER", username, 1);
+    setenv("LOGNAME", username, 1);
+    char iso_marker[PATH_SZ];
+    snprintf(iso_marker, sizeof iso_marker, "%s/omarchy-iso", L);
+    if (access(iso_marker, F_OK) == 0) {
+        configure_mise(R, guest_home);
+        setf("PATH", "%s/.local/bin:/usr/local/bin:/usr/bin:%s/.local/share/mise/shims:/opt/lotfix/mise-shims",
+             guest_home, guest_home);
+    }
     setenv("SHELL", "/usr/bin/bash", 1); // Termux's own would leak in (terminals spawn $SHELL)
     setenv("TMPDIR", "/tmp", 1);
     unsetenv("PREFIX");
@@ -184,16 +241,29 @@ int main(int argc, char **argv)
     setf("TZDIR", "%s/usr/share/zoneinfo", R);
     setenv("APPIMAGE_EXTRACT_AND_RUN", "1", 1);
 
-    // GPU for every program: Adreno through KGSL (no DRM node). The ANDROMARCHY* variables make the KGSL Mesa expose
-    // dmabuf import/export, which Wayland GPU clients need. ARCH_GPU=zink: OpenGL on Vulkan/Turnip.
+    // The compositor and its clients inherit the same renderer choice.
     setenv("ANDROMARCHY", "1", 1);
-    setenv("ANDROMARCHY_NO_DRM_DEVICE", "1", 1);
-    setenv("TURNIP_KMD", "kgsl", 1);
-    setenv("FD_FORCE_KGSL", "1", 1);
-    setenv("XWAYLAND_FORCE_KGSL_SURFACELESS", "1", 1);
-    int zink = env_is("ARCH_GPU", "zink");
-    setenv("MESA_LOADER_DRIVER_OVERRIDE", zink ? "zink" : "kgsl", 1);
-    setenv("GALLIUM_DRIVER", zink ? "zink" : "freedreno", 1);
+    if (env_is("ARCH_GPU", "software")) {
+        unsetenv("ANDROMARCHY_NO_DRM_DEVICE");
+        unsetenv("TURNIP_KMD");
+        unsetenv("FD_FORCE_KGSL");
+        unsetenv("XWAYLAND_FORCE_KGSL_SURFACELESS");
+        setenv("MESA_LOADER_DRIVER_OVERRIDE", "swrast", 1);
+        setenv("ANDROMARCHY_SOFTWARE", "1", 1);
+        setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
+        setenv("LIBGL_KOPPER_DISABLE", "1", 1);
+        setenv("GALLIUM_DRIVER", "llvmpipe", 1);
+        setenv("XWAYLAND_NO_GLAMOR", "1", 1);
+    } else {
+        unsetenv("ANDROMARCHY_SOFTWARE");
+        setenv("ANDROMARCHY_NO_DRM_DEVICE", "1", 1);
+        setenv("TURNIP_KMD", "kgsl", 1);
+        setenv("FD_FORCE_KGSL", "1", 1);
+        setenv("XWAYLAND_FORCE_KGSL_SURFACELESS", "1", 1);
+        int zink = env_is("ARCH_GPU", "zink");
+        setenv("MESA_LOADER_DRIVER_OVERRIDE", zink ? "zink" : "kgsl", 1);
+        setenv("GALLIUM_DRIVER", zink ? "zink" : "freedreno", 1);
+    }
 
     // Firefox's sandbox broker checks fakechroot-rewritten paths against its allow list and denies them (every tab
     // crashes with "no fonts"). Trade-off: web content runs without Firefox's process sandbox.
@@ -211,7 +281,7 @@ int main(int argc, char **argv)
 
     // A cwd outside the rootfs cannot be expressed inside it (getcwd fails): start in the fake $HOME.
     char home[PATH_SZ];
-    snprintf(home, sizeof home, "%s/root", R);
+    snprintf(home, sizeof home, "%s%s", R, guest_home);
     if (chdir(home) < 0)
         die("chdir %s: %s", home, strerror(errno));
 

@@ -184,6 +184,7 @@
         <item>螢幕 × 0.75</item>
         <item>螢幕 × 0.5</item>
         <item>螢幕 × 0.25</item>
+        <item>螢幕 × 0.625（效能）</item>
     </string-array>
 
     <string-array name="screen_orientation_labels">

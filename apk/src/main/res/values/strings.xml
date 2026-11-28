@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="stop_linux">Stop Linux</string>
+    <string name="iso_settings_title">Omarchy ISO</string>
+    <string name="iso_settings_subtitle">Check the release and manage cached downloads</string>
     <string name="settings_short_label">Settings</string>
 
     <!-- Titles / section headers -->
@@ -184,6 +187,7 @@
         <item>Screen × 0.75</item>
         <item>Screen × 0.5</item>
         <item>Screen × 0.25</item>
+        <item>Screen × 0.625 (Performance)</item>
     </string-array>
 
     <string-array name="screen_orientation_labels">
@@ -208,4 +212,5 @@
         <item>Upside down</item>
         <item>Automatic (for touchpad)</item>
     </string-array>
+    <string name="force_software_rendering">Force software rendering (after restarting Andromarchy)</string>
 </resources>

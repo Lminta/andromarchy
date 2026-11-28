@@ -1,42 +1,58 @@
 #!/bin/bash
-# /usr/local/bin/sudo for Android/Andromarchy: there is no real root (setuid does not exist for apps), but pacman
-# and Omarchy's installers ("sudo pacman", yay, omarchy-pkg-*) only need to look like root. Run the command as fake
-# root, like `ARCH_ROOT=1 lotfix-run`: start faked (fakeroot over TCP, state kept in /var/lib/fakeroot.state) and
-# add libfakeroot to the preloads, between android-compat and fakechroot.
+# sudo for Andromarchy authenticates the configured guest user and runs commands under fakeroot.
+unsupported_mode() {
+  echo 'sudo: sudoers queries and sudoedit are unavailable in Andromarchy' >&2
+  exit 1
+}
+
+[[ ${0##*/} != sudoedit ]] || unsupported_mode
+input=terminal
+invalidate=none
+validate=0
 while [ $# -gt 0 ]; do
   case $1 in
-    -u|-g|-p|-C|-h|-r|-t|-U|-D|-T|-R) shift 2 ;;
     --) shift; break ;;
-    -*) shift ;; # -v, -n, -E, -S...: nothing to do
+    --edit|--list) unsupported_mode ;;
+    --stdin) input=stdin; shift ;;
+    --non-interactive) input=none; shift ;;
+    --reset-timestamp) invalidate=terminal; shift ;;
+    --remove-timestamp) invalidate=all; shift ;;
+    --validate) validate=1; shift ;;
+    --user|--group|--prompt|--close-from|--host|--role|--type|--other-user|--chdir|--command-timeout|--chroot)
+      shift 2 || exit 2 ;;
+    --*) shift ;;
+    -?*)
+      flags=${1#-}
+      shift
+      while [[ -n $flags ]]; do
+        case ${flags:0:1} in
+          e|l) unsupported_mode ;;
+          S) input=stdin ;;
+          n) input=none ;;
+          k) invalidate=terminal ;;
+          K) invalidate=all ;;
+          v) validate=1 ;;
+          u|g|p|C|h|r|t|U|D|T|R)
+            if [[ ${#flags} == 1 ]]; then shift || exit 2; fi
+            break ;;
+        esac
+        flags=${flags:1}
+      done ;;
     *) break ;;
   esac
 done
-[ $# -eq 0 ] && exit 0               # "sudo -v" and friends
-# like sudo: the command runs as root, and knows who asked (the session's USER is the real account, "android")
-[ "${USER:-}" != root ] && export SUDO_USER=${USER:-android}
-export USER=root LOGNAME=root
-[ -n "${FAKEROOTKEY:-}" ] && exec "$@" # already fake root
+if [[ $invalidate == all && ( $# -gt 0 || $validate == 1 ) ]]; then
+  echo 'sudo: --remove-timestamp takes no command' >&2
+  exit 2
+fi
 
-B=$FAKECHROOT_BASE
-compat=${LD_PRELOAD%%:*} # lotfix-run puts android-compat.so first
-state=$B/var/lib/fakeroot.state
-keyf=$(mktemp)
-: >> /var/lib/fakeroot.state
-# faked runs without fakechroot (only android-compat: accept -> accept4), so its arguments are host paths (the exec
-# itself still goes through fakechroot: guest path). Its stdout must be
-# a file: a pipe would close after the key is read and kill it with SIGPIPE later.
-LD_PRELOAD=$compat /usr/local/bin/faked --load --save-file "$state" < /var/lib/fakeroot.state > "$keyf" ||
-  { echo "sudo: faked failed" >&2; rm -f "$keyf"; exit 1; }
-read -r key_pid < "$keyf"
-rm -f "$keyf"
-export FAKEROOTKEY=${key_pid%%:*}
-LD_PRELOAD="$compat:$B/usr/local/lib/libfakeroot.so:${LD_PRELOAD#*:}" "$@"
-rc=$?
-# faked writes the whole database when it exits: wait for that, or the next sudo loads a half-written file
-# ("Database load failed", then "sudo: faked failed").
-# ponytail: two sudo running at the same time each save their own view, the last one wins; add a lock if that bites.
-pid=${key_pid##*:}
-kill "$pid" 2>/dev/null
-for i in $(seq 100); do kill -0 "$pid" 2>/dev/null || break; sleep 0.05; done
-kill -9 "$pid" 2>/dev/null # saved, but some faked never exit on SIGTERM: sudo hung there
-exit $rc
+if [[ -z ${FAKEROOTKEY:-} && ( -e /opt/lotfix/account || -e /opt/lotfix/omarchy-iso ) ]]; then
+  action=authenticate
+  if [[ $# == 0 && $validate == 0 ]]; then
+    [[ $invalidate != none ]] || exit 0
+    action=clear
+  fi
+  /usr/bin/python3 -I /opt/lotfix/sudo-auth "$input" "$invalidate" "$action" || exit 1
+fi
+[[ $# -gt 0 ]] || exit 0
+exec /opt/lotfix/fakeroot-run "$@"

@@ -1,20 +1,72 @@
 > [!WARNING]
-> The Galaxy Tab S10 FE port is an AI-built personal project, provided as-is with no guarantees.
+> **AI-built project for personal use.** This experimental port was implemented entirely by AI and is provided as-is,
+> with no guarantees of reliability, device compatibility, or support.
+
+# Andromarchy for Galaxy Tab S10 FE
 
 <p align="center">
   <img src="docs/images/andromarchy-logo.png" alt="Andromarchy’s green ouroboros woven into the Omarchy emblem" width="330"><br>
   <img src="docs/images/andromarchy-wordmark.png" alt="ANDROMARCHY" width="285">
 </p>
 
-**Galaxy Tab S10 FE release** [Andromarchy 1.1.3](https://github.com/Lminta/andromarchy_Xclipse/releases/tag/v1.1.3) | [Download the ARM64 APK](https://github.com/Lminta/andromarchy_Xclipse/releases/download/v1.1.3/Andromarchy-1.1.3.apk) | [Xclipse setup and documentation](https://github.com/Lminta/andromarchy_Xclipse/blob/feature/xclipse-support/README.md)
+**[Download the 1.1.3 APK](https://github.com/Lminta/andromarchy_Xclipse/releases/download/v1.1.3/Andromarchy-1.1.3.apk)** ·
+[Release notes](https://github.com/Lminta/andromarchy_Xclipse/releases/tag/v1.1.3) ·
+[Getting started](#getting-started)
 
+Andromarchy runs **Omarchy**, an Arch Linux ARM desktop with the Hyprland Wayland compositor, inside an Android app.
+This fork targets the **Samsung Galaxy Tab S10 FE** with Exynos 1580 and Xclipse 540 and retains the original
+Qualcomm Adreno backend. It runs on stock One UI with Android’s app sandbox enabled. It requires no root access,
+bootloader unlock, custom kernel, or virtual machine. The desktop and package updates have been tested on the
+tablet in a secondary Android user. [Port notes and test results](docs/xclipse-port.md)
+
+You can use a Linux terminal, Git, and other ARM64 Linux apps alongside Android. Andromarchy forwards touch,
+mouse, keyboard, and clipboard input to the desktop. A connected hardware keyboard suppresses the automatic
+on-screen keyboard. Open Omarchy’s menu with **Super + Space** and end the Linux session with **Stop Linux** in
+the Android notification.
+
+## Getting started
+
+1. Install the ARM64 APK and allow about **25 GiB** of free space for the Omarchy ISO download, extraction, and
+   installed system.
+2. On first launch, choose a Linux username and password, timezone, Git name and email, and keyboard layouts.
+   The setup password is also the guest’s `sudo` password.
+3. Let Andromarchy download and verify the ISO. You can pause and resume the download. **Settings → Omarchy ISO**
+   lets you check the upstream release and delete the cached installer.
+4. Once the desktop opens, update the installed guest with `omarchy update`. Its Linux files and preferences
+   persist across ordinary app and guest package updates. Clearing Android app storage removes the guest and the ISO cache.
+
+To build from source, follow the [ISO-enabled APK build instructions](docs/xclipse-port.md#official-iso-installer).
+
+## How it works
+
+- **Installation.** The app resolves the latest stable Omarchy ARM64 release and verifies the ISO against its published
+  SHA-256. It extracts the packaged Arch filesystem into private Android app storage, creates your Linux account,
+  and applies the Android compatibility patches. The ISO must match the compositor versions supported by the APK.
+- **Linux runtime.** A native launcher starts ARM64 Linux programs with a patched glibc loader. `fakechroot` gives
+  them a Linux filesystem view inside the app’s private files. `fakeroot` lets package tools and `sudo` perform
+  guest administration under the Android app UID. Each Android user has its own app data. Linux apps, including
+  Flatpak apps, share the Android app’s access.
+- **Display and graphics.** Hyprland uses a patched Aquamarine backend that passes frames to the Android app for
+  display. On Xclipse, Mesa **llvmpipe** renders the desktop in software. Builds with **VirGL** can accelerate
+  supported Linux OpenGL apps through Android’s EGL/GLES stack. Launch one with `andromarchy-virgl PROGRAM`.
+  The Xclipse compositor stays on llvmpipe, and Vulkan inside the guest remains unverified. Compatible Adreno
+  builds can use KGSL. [Graphics notes and benchmarks](docs/xclipse-port.md#optional-virgl-for-linux-applications)
+- **Guest updates.** Omarchy and Pacman update the guest from their signed repositories. Package holds preserve the
+  patched graphics stack, and package hooks and app startup reapply the managed compatibility files.
+
+This fork builds on the original Andromarchy and its upstream projects. It is licensed under the GPL-3.0. [License](LICENSE)
+
+<details>
+<summary>Original README</summary>
 
 # Andromarchy
 
+**The Samsung Galaxy Tab S10 FE (Xclipse 540) port was implemented entirely by AI.** It builds on the original Andromarchy project and the upstream work credited below.
+
 **Omarchy (Arch Linux + Hyprland) on Android, as one app. No root, no proot, no virtual machine.**
 
-Andromarchy runs a full Arch Linux ARM desktop on an Android tablet. Linux programs run directly on the device, with
-its GPU (Mesa Turnip/Freedreno on KGSL), sound, cameras, touch screen and on-screen keyboard. You get Omarchy's
+Andromarchy runs a full Arch Linux ARM desktop on an Android tablet. Linux programs run directly on the device.
+The desktop supports touch, an on-screen keyboard, sound, and cameras. You get Omarchy's
 desktop with its apps, the Flatpak store, Brave, VS Code, and anything else from Arch Linux ARM.
 
 <img width="800" height="450" alt="andromarchy_demo" src="https://github.com/user-attachments/assets/61e4b65d-52a7-4d93-b21b-31fb3c5ac1d8" />
@@ -23,22 +75,30 @@ Watch full Demo on Youtube: (https://youtu.be/V79Su8oHRUI)
 
 ## Requirements
 
-- Android 11 or later, with a **Qualcomm Adreno GPU** (Snapdragon).
-- About 15 GB of free space.
-- Wi-Fi for the first launch, which downloads the system (about 1.9 GB).
+- ARM64 Android 11 or later.
+- About 25 GiB of free space for a fresh official ISO install, including temporary extraction space. The legacy
+  Andromarchy archive installer needs about 15 GB.
+- Wi-Fi for the first launch. The official Omarchy 4.5.0 ARM64 ISO download is about 5.7 GiB.
 
-Developed and tested on a POCO Pad 2 Pro (Adreno 810, HyperOS / Android 16). Other Snapdragon tablets should work but
-are untested.
+| Tested device | Graphics |
+| --- | --- |
+| POCO Pad 2 Pro (Adreno 810, HyperOS) | KGSL acceleration |
+| Samsung Galaxy Tab S10 FE (Xclipse 540, One UI) | llvmpipe composition with optional VirGL acceleration for Linux apps |
+
+The Tab S10 FE desktop, input, and VirGL were verified on the primary Android user. On a secondary user, the desktop booted after an in-place APK upgrade and the Arch runtime, Git, and package update preview passed.
 
 ## Install
 
-1. Download `Andromarchy.apk` from the [latest release](../../releases/latest) and install it.
-2. Open it. The first-launch screen asks for your name, email and keyboard layouts, then downloads and unpacks the
-   system.
+1. Install `Andromarchy.apk`. For the Tab S10 FE, build it with the [official ISO installer bundle](docs/xclipse-port.md#official-iso-installer). Adreno devices can continue using the [legacy Andromarchy installer](../../releases/latest).
+2. Open it. The official ISO setup asks for a Linux username and password, timezone, Git identity, and keyboard layouts. Use that Linux password when `sudo` prompts. You can pause the download and resume it using the saved bytes.
 3. The desktop appears. Omarchy's menu opens with **Super + Space**.
 
 The [user guide](docs/user-guide.md) explains the touch gestures, the on-screen keyboard, the Android settings to
 change (HyperOS/MIUI take some gestures for themselves), installing apps, and the self-test.
+
+## Xclipse 540 GPU acceleration
+
+With VirGL bundled in the APK, launch a Linux application from a terminal with `andromarchy-virgl PROGRAM [ARGS...]` to use the Xclipse 540 GPU. This path was verified with a Wayland app on the tablet. Hyprland and apps launched normally use llvmpipe software rendering. Guest Vulkan acceleration remains unverified. See the [VirGL build instructions](docs/xclipse-port.md#optional-virgl-for-linux-applications).
 
 ## How it works
 
@@ -48,11 +108,11 @@ change (HyperOS/MIUI take some gestures for themselves), installing apps, and th
   Bun, Free Pascal) get the same translation through a seccomp trap.
 - **Display:** Hyprland on an Android backend for aquamarine. The app shows the output as an Android surface and
   forwards touch, keyboard, mouse and the clipboard.
-- **GPU:** Mesa with KGSL support (no `/dev/dri` needed); XWayland is GPU-accelerated too.
+- **Graphics:** Adreno uses Mesa Freedreno or Turnip via KGSL, with accelerated XWayland. The software
+  backend uses llvmpipe and shared-memory frames and runs XWayland without glamor.
 - **Flatpak** without user namespaces: sandboxes are built as trees of links (`native/bwrap-flatpak.py`), with a
   document portal and `flatpak-spawn` stand-ins.
-- **Updates are safe:** `pacman -Syu` works. Pacman hooks keep our builds (Mesa, Hyprland, aquamarine, fakechroot) in
-  place across updates.
+- **Updates:** ISO guests use Omarchy's signed package repositories, update command and migrations. Pacman holds and hooks preserve the patched graphics stack and restore Android compatibility after transactions. The Android app can check and clear its ISO cache from **Settings → Omarchy ISO**. The ISO is used for fresh installs.
 
 ## Known limits
 
@@ -68,9 +128,13 @@ change (HyperOS/MIUI take some gestures for themselves), installing apps, and th
 `build/build-inside.sh` (Mesa, XWayland, Hyprland, Squeekboard, fakechroot, Omarchy). The APK builds with Gradle in
 `apk/`. The patches to upstream projects are in `patches/`.
 
+The legacy guest builder resolves the latest stable release from [`omacom/omarchy`](https://github.com/omacom/omarchy/releases/latest) before installing its desktop into the Arch ARM rootfs and applying the Android patches. It records the resolved ref and commit in `/etc/lotfix-omarchy-version`. Set `OMARCHY_REF` to an exact release tag to reproduce the Omarchy source checkout. The legacy APK downloader uses the paired Andromarchy rootfs archive configured with `andromarchyRootfsUrl`.
+
 ## License and credits
 
 GPL-3.0 (see [LICENSE](LICENSE)). The Android app is based on
 [lfdevs/anland-termux](https://github.com/lfdevs/anland-termux) (GPL-3.0). Andromarchy uses lfdevs's Mesa for
 Android, termux-va and XWayland patches, and builds on [Omarchy](https://github.com/basecamp/omarchy), Hyprland,
 Arch Linux ARM, Mesa, Squeekboard, hyprgrass, PipeWire, Flatpak and fakechroot.
+
+</details>

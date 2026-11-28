@@ -1,12 +1,16 @@
 package andro.marchy;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.os.StatFs;
+import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
+import android.webkit.WebViewClient;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -23,16 +27,18 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.Arrays;
 import java.util.Locale;
+import java.util.TimeZone;
+import java.util.concurrent.atomic.AtomicBoolean;
 
-/**
- * First launch: what Omarchy's setup form asks that still applies here (keyboard layouts, name and email; the
- * language and time zone come from Android), then the rootfs download and extraction. SessionService then runs
- * first-boot.sh, which applies the answers (setup.conf).
- */
+/** Prompts for the guest profile and shows first-launch download and installation progress. */
 public class InstallActivity extends Activity {
+    private record Status(String phase, int progress, String message, boolean canPause) {}
+    private static volatile Status status = new Status("setup", -1, "", false);
+    private static final AtomicBoolean paused = new AtomicBoolean();
     /** The rootfs built by build/build-rootfs.sh, published as a GitHub release asset. */
-    static final String ROOTFS_URL = "https://github.com/lotfibennour/andromarchy/releases/latest/download/lotfix-rootfs.tar.gz";
+    static final String ROOTFS_URL = BuildConfig.ROOTFS_URL;
     /** A local copy in the app's external files dir (Android/data/andro.marchy/files/, no permission needed) is used
      *  instead when present: offline installs and tests. */
     static final String LOCAL_NAME = "lotfix-rootfs.tar.gz";
@@ -75,63 +81,138 @@ public class InstallActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void install(String name, String email, String layouts) {
-            start(name, email, layouts);
+        public String timezones() {
+            JSONArray zones = new JSONArray();
+            Arrays.stream(TimeZone.getAvailableIDs()).filter(zone -> zone.contains("/")).sorted().forEach(zones::put);
+            return zones.put("UTC").toString();
+        }
+
+        @JavascriptInterface
+        public String defaultTimezone() {
+            String zone = TimeZone.getDefault().getID();
+            return zone.contains("/") ? zone : "UTC";
+        }
+
+        @JavascriptInterface
+        public boolean officialIso() {
+            return BuildConfig.ISO_INSTALLER && SessionService.softwareRendering(InstallActivity.this);
+        }
+
+        @JavascriptInterface
+        public String status() {
+            Status current = status;
+            return new JSONArray().put(current.phase).put(current.progress).put(current.message)
+                    .put(current.canPause).toString();
+        }
+
+        @JavascriptInterface
+        public void pause() {
+            if (status.canPause)
+                paused.set(true);
+        }
+
+        @JavascriptInterface
+        public void openSettings() {
+            runOnUiThread(() -> startActivity(new Intent(InstallActivity.this, SettingsActivity.class)));
+        }
+
+        @JavascriptInterface
+        public void finishInstall() {
+            runOnUiThread(() -> {
+                if (isFinishing() || !SessionService.rootfsReady(InstallActivity.this))
+                    return;
+                startActivity(new Intent(InstallActivity.this, MainActivity.class));
+                finish();
+            });
+        }
+
+        @JavascriptInterface
+        public void install(String username, String password, String name, String email, String zone, String layouts) {
+            start(officialIso(), username, password, name, email, zone, layouts);
         }
     };
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_SECURE);
         page = new WebView(this);
         page.setBackgroundColor(Color.rgb(0x12, 0x13, 0x1d));
         page.getSettings().setJavaScriptEnabled(true);
+        page.getSettings().setAllowContentAccess(false);
+        page.getSettings().setBlockNetworkLoads(true);
+        page.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                return true;
+            }
+        });
         page.addJavascriptInterface(bridge, "A");
         page.loadUrl("file:///android_asset/install.html");
         setContentView(page);
     }
 
-    /** Calls a function of the page with JSON-encoded arguments. */
-    private void call(String fn, Object... args) {
-        JSONArray a = new JSONArray();
-        for (Object o : args)
-            a.put(o);
-        String js = fn + ".apply(null, " + a + ")";
-        runOnUiThread(() -> page.evaluateJavascript(js, null));
-    }
-
-    private void start(String name, String email, String layouts) {
-        File files = getFilesDir();
-        if (new StatFs(files.getPath()).getAvailableBytes() < NEEDED_BYTES) {
-            call("failed", "not enough free space: about " + (NEEDED_BYTES >> 30) + " GB are needed");
-            return;
+    private void start(boolean official, String username, String password, String name, String email,
+                       String zone, String layouts) {
+        final IsoInstaller.Setup profile;
+        synchronized (InstallActivity.class) {
+            if (status.phase.equals("running") || status.phase.equals("done"))
+                return;
+            try {
+                profile = official ? new IsoInstaller.Setup(username.trim(), password, name.trim(), email.trim(), zone, layouts)
+                        : null;
+            } catch (IllegalArgumentException e) {
+                status = new Status("failed", -1, e.getMessage(), false);
+                return;
+            }
+            paused.set(false);
+            report(-1, "Preparing the installer", false);
         }
-        String conf = "KB_LAYOUTS=" + layouts.replaceAll("[^a-z,]", "") + "\nFULL_NAME=" + quote(name)
-                + "\nEMAIL=" + quote(email) + "\n";
+        Context app = getApplicationContext();
         new Thread(() -> {
             try {
-                installRootfs(conf);
-                runOnUiThread(() -> {
-                    startActivity(new Intent(this, MainActivity.class));
-                    finish();
-                });
-            } catch (Throwable e) { // shown, never a crash: the user can retry
-                call("failed", String.valueOf(e.getMessage()));
+                if (official) {
+                    report(-1, "Checking the official Omarchy release", false);
+                    IsoInstaller.clearStaging(app);
+                    OmarchyIso.Release release = OmarchyIso.forInstall(app);
+                    File iso = OmarchyIso.acquire(app, release, paused::get, InstallActivity::report);
+                    IsoInstaller.install(app, release, iso, profile, InstallActivity::report);
+                } else {
+                    if (new StatFs(app.getFilesDir().getPath()).getAvailableBytes() < NEEDED_BYTES)
+                        throw new IOException("Free up about " + (NEEDED_BYTES >> 30) + " GiB to install the guest.");
+                    String conf = "KB_LAYOUTS=" + layouts.replaceAll("[^a-z,]", "") + "\nFULL_NAME=" + quote(name)
+                            + "\nEMAIL=" + quote(email) + "\n";
+                    installRootfs(app, conf);
+                }
+                status = new Status("done", 1000, "Installation complete", false);
+            } catch (OmarchyIso.Paused e) {
+                status = new Status("paused", status.progress, "Paused. Downloaded data is saved.", false);
+            } catch (Exception e) {
+                android.util.Log.e("AndromarchyInstall", "Guest setup failed", e);
+                status = new Status("failed", -1, String.valueOf(e.getMessage()), false);
             }
-        }).start();
+        }, "andromarchy-install").start();
+    }
+
+    static boolean isInstalling() {
+        return status.phase.equals("running");
+    }
+
+    private static void report(int progress, String message, boolean canPause) {
+        status = new Status("running", progress, message, canPause && !paused.get());
     }
 
     private static String quote(String s) { // setup.conf is sourced by bash
         return "'" + s.trim().replace("'", "'\\''") + "'";
     }
 
-    private void installRootfs(String conf) throws IOException {
-        File rootfs = SessionService.rootfs(this);
+    private static void installRootfs(Context context, String conf) throws IOException {
+        File rootfs = SessionService.rootfs(context);
         File partial = new File(rootfs.getPath() + ".partial");
         deleteTree(partial); // a previous attempt that stopped halfway
-        File external = new File(getExternalFilesDir(null), LOCAL_NAME);
+        File external = new File(context.getExternalFilesDir(null), LOCAL_NAME);
         // or in files/ (adb run-as, or a rootfs build on the device)
-        final File local = external.canRead() ? external : new File(getFilesDir(), LOCAL_NAME);
+        final File local = external.canRead() ? external : new File(context.getFilesDir(), LOCAL_NAME);
         InputStream raw;
         long total;
         if (local.canRead()) {
@@ -166,7 +247,7 @@ public class InstallActivity extends Activity {
                 shown[0] = now;
                 String what = (local.canRead() ? "Installing" : "Downloading and installing") + " ("
                         + (read[0] >> 20) + (size > 0 ? " / " + (size >> 20) : "") + " MB)\n" + entry;
-                call("progress", size > 0 ? read[0] * 1000 / size : -1, what);
+                report(OmarchyIso.permille(read[0], size), what, false);
             });
         }
         File setup = new File(partial, "root/.config/andromarchy/setup.conf");

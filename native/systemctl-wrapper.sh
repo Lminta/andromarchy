@@ -5,6 +5,13 @@
 for a in "$@"; do
   case $a in
     -*) continue ;;
+    set-property)
+      [ "${SYSTEMD_OFFLINE:-0}" = 1 ] && exit 0
+      # Package hooks use this marker for services managed by systemd PID 1.
+      for arg in "$@"; do
+        [ "$arg" = Markers=needs-restart ] && exit 0
+      done
+      break ;;
     reboot | kexec | soft-reboot) exec android-request power reboot ;;
     poweroff | halt) exec android-request power shutdown ;;
     suspend | hibernate | hybrid-sleep | suspend-then-hibernate | sleep) exec android-request power suspend ;;

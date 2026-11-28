@@ -5,6 +5,7 @@ import android.hardware.input.InputManager;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.InputDevice;
+import android.view.KeyEvent;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -50,13 +51,23 @@ final class HardwareKeyboard implements InputManager.InputDeviceListener {
      * when its hardware has a part named "Mouse" (keyboards with a touchpad do not name theirs so).
      */
     private boolean mouseButtons(InputDevice kbd) {
-        // the mouse itself also reports an alphabetic keyboard (its buttons): a mouse, whatever else it says
-        if (kbd.getName().toLowerCase().contains("mouse") || kbd.supportsSource(InputDevice.SOURCE_MOUSE))
+        if (kbd.getName().toLowerCase(java.util.Locale.ROOT).contains("mouse"))
             return true;
+
+        // One Android device can contain both the keyboard and its touchpad.
+        // Check for typing keys before classifying a combined device as a mouse.
+        if (kbd.supportsSource(InputDevice.SOURCE_MOUSE)) {
+            for (boolean present : kbd.hasKeys(KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_M,
+                    KeyEvent.KEYCODE_Z, KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_ENTER)) {
+                if (!present)
+                    return true;
+            }
+            return false;
+        }
         for (int id : im.getInputDeviceIds()) {
             InputDevice o = im.getInputDevice(id);
             if (o != null && o.getId() != kbd.getId() && o.getVendorId() == kbd.getVendorId()
-                    && o.getProductId() == kbd.getProductId() && o.getName().toLowerCase().contains("mouse"))
+                    && o.getProductId() == kbd.getProductId() && o.getName().toLowerCase(java.util.Locale.ROOT).contains("mouse"))
                 return true;
         }
         return false;

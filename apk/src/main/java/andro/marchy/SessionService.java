@@ -17,6 +17,9 @@ import android.net.wifi.WifiInfo;
 import android.os.IBinder;
 import android.os.PowerManager;
 import android.util.Log;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.OsConstants;
 
 import java.io.File;
 import java.io.IOException;
@@ -38,10 +41,12 @@ import java.util.Map;
 public class SessionService extends Service {
     private static final String TAG = "Andromarchy";
     private static final String CHANNEL = "session";
-    private static final int NOTIFICATION_ID = 1;
+    private static final int NOTIFICATION_ID = 2;
+    private static final String ACTION_STOP = "andro.marchy.STOP_LINUX";
 
     private final List<Process> processes = new ArrayList<>();
     private PowerManager.WakeLock wakeLock;
+    private boolean stopping;
 
     public static File rootfs(Context ctx) {
         return new File(ctx.getFilesDir(), "rootfs");
@@ -58,13 +63,44 @@ public class SessionService extends Service {
         return new File(runDir(ctx), "andromarchy/display_daemon.sock");
     }
 
+    static final String FORCE_SOFTWARE = "force_software_rendering";
+    private static Boolean softwareRendering;
+    private static boolean forceSoftware;
+
+    /** A session keeps the same buffer type through Surface recreation and resize. */
+    static synchronized boolean softwareRendering(Context ctx) {
+        if (softwareRendering == null) {
+            forceSoftware = ctx.getSharedPreferences("andromarchy_settings", MODE_PRIVATE)
+                    .getBoolean(FORCE_SOFTWARE, false);
+            softwareRendering = !BuildConfig.COMPATIBLE && (forceSoftware || !canOpenKgsl());
+            Log.i(TAG, "Display backend: " + (softwareRendering ? "software" : "KGSL"));
+        }
+        return softwareRendering;
+    }
+
+    private static boolean canOpenKgsl() {
+        try {
+            Os.close(Os.open("/dev/kgsl-3d0", OsConstants.O_RDWR | OsConstants.O_CLOEXEC, 0));
+            return true;
+        } catch (ErrnoException e) {
+            return false;
+        }
+    }
+
     /** True once the Arch rootfs (built by build/build-rootfs.sh) is in place. */
     public static boolean rootfsReady(Context ctx) {
-        return new File(rootfs(ctx), "opt/lotfix/arch-glibc/ld-linux-aarch64.so.1").exists();
+        File root = rootfs(ctx);
+        return new File(root, "opt/lotfix/arch-glibc/ld-linux-aarch64.so.1").exists()
+                || (!IsoInstaller.installedRelease(ctx).isEmpty() && new File(root, "usr/bin/bash").isFile());
     }
 
     public static void start(Context ctx) {
         ctx.startForegroundService(new Intent(ctx, SessionService.class));
+    }
+
+    static void stop(Context ctx) {
+        if (started)
+            ctx.startService(new Intent(ctx, SessionService.class).setAction(ACTION_STOP));
     }
 
     @Override
@@ -76,11 +112,14 @@ public class SessionService extends Service {
         nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Session", NotificationManager.IMPORTANCE_LOW));
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
                 PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent stop = PendingIntent.getService(this, 0, new Intent(this, SessionService.class)
+                .setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE);
         Notification n = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_menu_view)
                 .setContentTitle("Andromarchy")
                 .setContentText("Omarchy session running")
                 .setContentIntent(open)
+                .addAction(new Notification.Action.Builder(null, getText(R.string.stop_linux), stop).build())
                 .setOngoing(true)
                 .build();
         startForeground(NOTIFICATION_ID, n);
@@ -93,7 +132,11 @@ public class SessionService extends Service {
         registerReceiver(battery, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
         startLocation(this);
         // Active network for the NetworkManager stand-in (android-nm): apps cannot see the interfaces.
-        getSystemService(ConnectivityManager.class).registerDefaultNetworkCallback(network);
+        runDir(this).mkdirs();
+        ConnectivityManager connectivity = getSystemService(ConnectivityManager.class);
+        Network active = connectivity.getActiveNetwork();
+        writeNetworkState(active == null ? null : connectivity.getNetworkCapabilities(active));
+        connectivity.registerDefaultNetworkCallback(network);
         // Requests from Linux for Android-only actions (Wi-Fi panel, launching Android apps).
         requests = new AndroidRequests(this, runDir(this));
         requests.startWatching();
@@ -110,7 +153,51 @@ public class SessionService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && ACTION_STOP.equals(intent.getAction())) {
+            if (!stopping) {
+                stopping = true;
+                MainActivity main = MainActivity.sInstance;
+                if (main != null)
+                    main.finishAndRemoveTask();
+                new Thread(() -> {
+                    signalGuestProcesses(OsConstants.SIGTERM);
+                    for (Process process : processes)
+                        process.destroy();
+                    try {
+                        Thread.sleep(1500);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    signalGuestProcesses(OsConstants.SIGKILL);
+                    for (Process process : processes)
+                        if (process.isAlive())
+                            process.destroyForcibly();
+                    stopSelf();
+                }, "stop-linux").start();
+            }
+            return START_NOT_STICKY;
+        }
         return START_STICKY; // the processes belong to this service: started once, in onCreate
+    }
+
+    private void signalGuestProcesses(int signal) {
+        File[] entries = new File("/proc").listFiles();
+        if (entries == null)
+            return;
+        String root = rootfs(this).getPath() + "/";
+        String run = runDir(this).getPath() + "/";
+        for (File entry : entries) {
+            try {
+                int pid = Integer.parseInt(entry.getName());
+                if (Os.stat(entry.getPath()).st_uid != android.os.Process.myUid())
+                    continue;
+                String executable = Os.readlink(new File(entry, "exe").getPath());
+                if (executable.startsWith(root) || executable.startsWith(run))
+                    Os.kill(pid, signal);
+            } catch (NumberFormatException | ErrnoException ignored) {
+                // A kernel entry, a process outside this app's view, or a process that just exited.
+            }
+        }
     }
 
     private void startSession() throws IOException {
@@ -122,6 +209,10 @@ public class SessionService extends Service {
         String libDir = getApplicationInfo().nativeLibraryDir;
         String launcher = libDir + "/liblotfixrun.so";
 
+        if (!IsoInstaller.installedRelease(this).isEmpty())
+            IsoInstaller.ensureGlibc(rootfs(this).toPath());
+        GuestFixes.apply(this, launcher, archEnv(run, sock), run);
+
         // 0. First boot of this rootfs on this device (once; the locale part on each start): see first-boot.sh.
         try {
             ProcessBuilder pb = new ProcessBuilder(launcher, "/opt/lotfix/first-boot.sh");
@@ -130,13 +221,28 @@ public class SessionService extends Service {
             Process fb = pb.redirectErrorStream(true)
                     .redirectOutput(new File(run, "first-boot.log")).start();
             fb.getOutputStream().close();
-            fb.waitFor();
+            if (fb.waitFor() != 0)
+                throw new IOException("Guest setup failed. See " + new File(run, "first-boot.log"));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
 
         // 1. Display daemon: relays buffers and input between this app's display and Hyprland.
         spawn("andromarchy", List.of(libDir + "/libandromarchy.so", sock.getPath()), null);
+
+        // Optional ARM64 VirGL server. Linux applications opt in separately so
+        // the compositor can keep running if an accelerated client fails.
+        File virgl = new File(libDir, "libvirglserver.so");
+        File virglSocket = new File(run, "virgl-test.sock");
+        virglSocket.delete();
+        if (softwareRendering(this) && !forceSoftware && virgl.canExecute()) {
+            try {
+                spawn("virgl", List.of(virgl.getPath(), "--multi-clients", "--socket-path", virglSocket.getPath()),
+                        Map.of("LD_LIBRARY_PATH", libDir));
+            } catch (IOException e) {
+                Log.w(TAG, "Could not start the optional VirGL server", e);
+            }
+        }
 
         // 2. Session D-Bus (systemd provides it on a normal Linux login). Browsers, file dialogs, portals and tray
         //    apps need it; archEnv() gives every program its address.
@@ -168,8 +274,9 @@ public class SessionService extends Service {
                 + " exec gnome-keyring-daemon --foreground --components=secrets < /dev/null"), archEnv(run, sock));
 
         // 2c. Hardware video (termux-va, third_party/): decodes and encodes with MediaCodec for the VA-API bridge.
-        spawn("termux-va", List.of(libDir + "/libtermuxva.so", "--sock", new File(run, "termux-va.sock").getPath()),
-                null);
+        if (!softwareRendering(this))
+            spawn("termux-va", List.of(libDir + "/libtermuxva.so", "--sock", new File(run, "termux-va.sock").getPath()),
+                    null);
 
         // 3. Sound: Hyprland's Andromarchy backend creates PipeWire nodes, so the stack must exist (it reconnects anyway).
         //    wireplumber and pipewire-pulse give up when PipeWire is not up yet (a cold first start): they wait for its
@@ -203,7 +310,7 @@ public class SessionService extends Service {
         env.put("ARCH_ROOTFS", rootfs(this).getPath());
         env.put("ARCH_EXCLUDE_EXTRA", run.getPath()); // sockets: real paths, not rewritten into the rootfs
         env.put("XDG_RUNTIME_DIR", run.getPath());
-        env.put("TZ", java.util.TimeZone.getDefault().getID()); // glibc only knows /etc/localtime otherwise: UTC
+        env.put("TZ", IsoInstaller.timezone(this));
         env.put("LANG", androidLocale(this)); // Android's language (first-boot.sh compiles its locale)
         env.put("ANDROMARCHY_UID", String.valueOf(android.os.Process.myUid()));
         env.put("ANDROMARCHY_GID", String.valueOf(android.os.Process.myUid()));
@@ -224,7 +331,9 @@ public class SessionService extends Service {
         env.put("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=" + new File(run, "system_bus").getPath());
         // Hardware video: VA-API through Mesa's termuxva bridge to the termux-va daemon (MediaCodec), when the
         // rootfs's Mesa has the bridge.
-        if (new File(rootfs(this), "usr/lib/dri/termuxva_drv_video.so").exists()) {
+        if (softwareRendering(this)) {
+            env.put("ARCH_GPU", "software");
+        } else if (new File(rootfs(this), "usr/lib/dri/termuxva_drv_video.so").exists()) {
             env.put("LIBVA_DRIVER_NAME", "termuxva");
             env.put("TERMUX_VA_BRIDGE", "1");
             env.put("TERMUX_VA_GPU_BACKEND", "kgsl");
@@ -252,19 +361,7 @@ public class SessionService extends Service {
 
         @Override
         public void onCapabilitiesChanged(Network n, NetworkCapabilities caps) {
-            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
-                int strength = 0;
-                String ssid = "";
-                if (caps.getTransportInfo() instanceof WifiInfo) {
-                    WifiInfo w = (WifiInfo) caps.getTransportInfo();
-                    strength = Math.max(0, Math.min(100, 2 * (w.getRssi() + 100))); // -100..-50 dBm -> 0..100
-                    ssid = w.getSSID().replace("\"", ""); // redacted without the location permission
-                    if (ssid.startsWith("<"))
-                        ssid = "";
-                }
-                writeState("network", "wifi " + strength + " " + ssid);
-            } else
-                writeState("network", "wired"); // mobile data, USB, Ethernet: Quickshell only knows wired
+            writeNetworkState(caps);
         }
 
         @Override
@@ -272,6 +369,26 @@ public class SessionService extends Service {
             writeState("network", "none");
         }
     };
+
+    private void writeNetworkState(NetworkCapabilities caps) {
+        if (caps == null) {
+            writeState("network", "none");
+        } else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+            int strength = 0;
+            String ssid = "";
+            if (caps.getTransportInfo() instanceof WifiInfo) {
+                WifiInfo w = (WifiInfo) caps.getTransportInfo();
+                strength = Math.max(0, Math.min(100, 2 * (w.getRssi() + 100)));
+                ssid = w.getSSID().replace("\"", "");
+                if (ssid.startsWith("<"))
+                    ssid = "";
+            }
+            writeState("network", "wifi " + strength + " " + ssid);
+        } else {
+            // Mobile data, USB and Ethernet share the guest's wired display.
+            writeState("network", "wired");
+        }
+    }
 
     /** Atomic write of one line to run/<name>: the reader never sees half a line. */
     private void writeState(String name, String line) {
@@ -343,6 +460,7 @@ public class SessionService extends Service {
 
     @Override
     public void onDestroy() {
+        started = false;
         unregisterReceiver(battery);
         getSystemService(ConnectivityManager.class).unregisterNetworkCallback(network);
         requests.stopWatching();
@@ -351,6 +469,7 @@ public class SessionService extends Service {
             p.destroy();
         if (wakeLock != null && wakeLock.isHeld())
             wakeLock.release();
+        stopForeground(STOP_FOREGROUND_REMOVE);
         super.onDestroy();
     }
 

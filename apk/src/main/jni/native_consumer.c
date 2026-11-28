@@ -3,6 +3,7 @@
 #include <android/native_window.h>
 #include <android/native_window_jni.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <jni.h>
 #include <pthread.h>
@@ -10,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/wait.h>
@@ -53,7 +55,10 @@ struct consumer_state {
     //Fallback is maintained by display lib, and the consumer should not care about it.
     volatile bool need_reconnect;
 
+    bool software;
     int buf_count;
+    void *software_pixels;
+    size_t software_bytes;
     int dmabuf_fds[MAX_COLLECT_BUFS];
     struct buf_info dmabuf_infos[MAX_COLLECT_BUFS];
     ANativeWindowBuffer *buf_anb[MAX_COLLECT_BUFS];
@@ -82,7 +87,8 @@ static struct consumer_state g_state = {
 /* Connection config, set from Java via nativeConfigure() and read on each
  * (re)connect in do_connect(). Guarded by cfg_lock. */
 static pthread_mutex_t cfg_lock = PTHREAD_MUTEX_INITIALIZER;
-static char cfg_socket_path[256] = "/data/data/andro.marchy/files/run/andromarchy/display_daemon.sock";
+static char cfg_socket_path[256];
+static bool cfg_software;
 static bool cfg_use_root = false;
 static bool cfg_use_compatible_bridge = false;
 static int cfg_compatible_fd = -1;
@@ -168,8 +174,12 @@ static int collect_dmabufs(struct consumer_state *s)
     return 0;
 }
 
-static void cleanup_dmabufs(struct consumer_state *s)
+static void cleanup_buffers(struct consumer_state *s)
 {
+    if (s->software_pixels) {
+        munmap(s->software_pixels, s->software_bytes);
+        s->software_pixels = NULL;
+    }
     for (int i = 0; i < s->buf_count; i++) {
         if (s->dmabuf_fds[i] >= 0) {
             close(s->dmabuf_fds[i]);
@@ -177,6 +187,39 @@ static void cleanup_dmabufs(struct consumer_state *s)
         }
     }
     s->buf_count = 0;
+}
+
+static int allocate_software_buffer(struct consumer_state *s)
+{
+    if (s->screen_w <= 0 || s->screen_h <= 0 || s->screen_w > 8192 || s->screen_h > 8192)
+        return -1;
+    size_t stride = (size_t)s->screen_w * 4;
+    size_t bytes = stride * s->screen_h;
+    int fd = memfd_create("andromarchy-frame", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    if (fd < 0)
+        return -1;
+    if (ftruncate(fd, bytes) < 0 ||
+            fcntl(fd, F_ADD_SEALS, F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL) < 0) {
+        close(fd);
+        return -1;
+    }
+    void *pixels = mmap(NULL, bytes, PROT_READ, MAP_SHARED, fd, 0);
+    if (pixels == MAP_FAILED) {
+        close(fd);
+        return -1;
+    }
+    s->software_pixels = pixels;
+    s->software_bytes = bytes;
+    s->buf_count = 1;
+    s->dmabuf_fds[0] = fd;
+    s->dmabuf_infos[0] = (struct buf_info){
+        .stride = stride,
+        .width = s->screen_w,
+        .height = s->screen_h,
+        .format = PIXEL_FORMAT_RGBA_8888,
+        .modifier = ANDROMARCHY_SHM_MODIFIER,
+    };
+    return 0;
 }
 
 /* Report the current display refresh rate to the producer over the data
@@ -409,7 +452,7 @@ static int do_connect(struct consumer_state *s)
         disconnect(s->ctx);
         s->ctx = NULL;
     }
-    cleanup_dmabufs(s);
+    cleanup_buffers(s);
 
     ANativeWindow *win = s->window;
     pthread_mutex_lock(&cfg_lock);
@@ -425,28 +468,38 @@ static int do_connect(struct consumer_state *s)
        s->screen_h = ANativeWindow_getHeight(win);
     }
 
-    /* dequeueBuffer needs the window connected to an API first (ANativeWindow_lock
-     * did this internally). Disconnect first so reconnect is idempotent. */
-    anw_api_disconnect(win, ANW_API_CPU);
-    if (anw_api_connect(win, ANW_API_CPU) != 0) {
-        LOGE("api_connect(CPU) failed");
-        return -1;
+    if (!s->software) {
+        /* The KGSL path dequeues explicitly, so connect before setting geometry. */
+        anw_api_disconnect(win, ANW_API_CPU);
+        if (anw_api_connect(win, ANW_API_CPU) != 0) {
+            LOGE("api_connect(CPU) failed");
+            return -1;
+        }
     }
 
-    ANativeWindow_setBuffersGeometry(win, s->screen_w, s->screen_h,
-                                     AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM);
-
-    int min_undequeued = 0;
-    api.query(win, ANATIVEWINDOW_QUERY_MIN_UNDEQUEUED_BUFFERS, &min_undequeued);
-    int total = min_undequeued + 2;
-    if (total > MAX_COLLECT_BUFS)
-        total = MAX_COLLECT_BUFS;
-
-    api.setBufferCount(win, total);
-
-    s->buf_count = total;
-    if (collect_dmabufs(s) < 0)
+    if ((!s->software || (cw > 0 && ch > 0)) &&
+            ANativeWindow_setBuffersGeometry(win, s->screen_w, s->screen_h,
+                                          AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM) != 0)
         return -1;
+
+    if (s->software) {
+        if (allocate_software_buffer(s) < 0) {
+            LOGE("failed to allocate shared software frame");
+            return -1;
+        }
+    } else {
+        int min_undequeued = 0;
+        api.query(win, ANATIVEWINDOW_QUERY_MIN_UNDEQUEUED_BUFFERS, &min_undequeued);
+        int total = min_undequeued + 2;
+        if (total > MAX_COLLECT_BUFS)
+            total = MAX_COLLECT_BUFS;
+
+        api.setBufferCount(win, total);
+
+        s->buf_count = total;
+        if (collect_dmabufs(s) < 0)
+            return -1;
+    }
 
     LOGI("connecting to %s (%dx%d, %d bufs, root=%d, compatible=%d)", sock,
          s->screen_w, s->screen_h, s->buf_count, use_root,
@@ -565,6 +618,34 @@ static void on_exit_fallback(void *userdata)
     (*g_jvm)->DetachCurrentThread(g_jvm);
 }
 
+static void present_software_frame(struct consumer_state *s)
+{
+    if (select_dmabuf(s->ctx, 0) < 0) {
+        usleep(16000);
+        return;
+    }
+    int fence = refresh_done(s->ctx);
+    if (fence == DISPLAY_NO_FRAME) {
+        usleep(16000);
+        return;
+    }
+    if (fence >= 0)
+        close(fence);  // the producer's CPU readback completed before it signalled
+
+    ANativeWindow_Buffer out;
+    if (ANativeWindow_lock(s->window, &out, NULL) != 0)
+        return;
+    if (out.format == PIXEL_FORMAT_RGBA_8888 && out.width == s->screen_w &&
+            out.height == s->screen_h && out.stride >= out.width) {
+        size_t row_bytes = (size_t)s->screen_w * 4;
+        for (int y = 0; y < s->screen_h; ++y)
+            memcpy((char *)out.bits + (size_t)y * out.stride * 4,
+                   (const char *)s->software_pixels + (size_t)y * row_bytes,
+                   row_bytes);
+    }
+    ANativeWindow_unlockAndPost(s->window);
+}
+
 static void *render_thread_func(void *arg)
 {
     struct consumer_state *s = arg;
@@ -577,6 +658,11 @@ static void *render_thread_func(void *arg)
                 usleep(500000);
                 continue;
             }
+        }
+
+        if (s->software) {
+            present_software_frame(s);
+            continue;
         }
 
         ANativeWindowBuffer *anb = NULL;
@@ -619,7 +705,7 @@ static void *render_thread_func(void *arg)
          * before scanout -- this lets the producer submit before its GPU render
          * completes (no glFinish stall). rfence == -1 falls back to "ready now". */
         int rfence = refresh_done(s->ctx);
-        api.queueBuffer(s->window, anb, rfence);
+        api.queueBuffer(s->window, anb, rfence == DISPLAY_NO_FRAME ? -1 : rfence);
     }
 
     LOGI("render thread stopped");
@@ -647,7 +733,7 @@ static void copy_jstring(JNIEnv *env, jstring js, char *dst, size_t dstsz)
 JNIEXPORT void JNICALL
 Java_andro_marchy_Native_nativeConfigure(
     JNIEnv *env, jclass clazz, jstring socketPath, jboolean useRoot,
-    jstring helperPath, jstring bridgePath)
+    jstring helperPath, jstring bridgePath, jboolean software)
 {
     pthread_mutex_lock(&cfg_lock);
     char tmp[sizeof(cfg_socket_path)];
@@ -655,6 +741,7 @@ Java_andro_marchy_Native_nativeConfigure(
     if (tmp[0] != '\0')
         memcpy(cfg_socket_path, tmp, sizeof(cfg_socket_path));
     cfg_use_root = (useRoot == JNI_TRUE);
+    cfg_software = (software == JNI_TRUE);
     copy_jstring(env, helperPath, cfg_helper_path, sizeof(cfg_helper_path));
     copy_jstring(env, bridgePath, cfg_bridge_path, sizeof(cfg_bridge_path));
     pthread_mutex_unlock(&cfg_lock);
@@ -715,7 +802,10 @@ JNIEXPORT void JNICALL
 Java_andro_marchy_Native_nativeStart(
     JNIEnv *env, jclass clazz, jobject surface, jobject callbackTarget)
 {
-    if (!api_loaded) {
+    pthread_mutex_lock(&cfg_lock);
+    bool software = cfg_software;
+    pthread_mutex_unlock(&cfg_lock);
+    if (!software && !api_loaded) {
         if (anw_api_load(&api) < 0) {
             LOGE("failed to load ANativeWindow hidden API");
             return;
@@ -738,7 +828,7 @@ Java_andro_marchy_Native_nativeStart(
     }
     motion_has_last = false;
     motion_has_last = false;
-    cleanup_dmabufs(&g_state);
+    cleanup_buffers(&g_state);
 
     if (g_state.window) {
         ANativeWindow_release(g_state.window);
@@ -764,6 +854,7 @@ Java_andro_marchy_Native_nativeStart(
      * are called by the event thread. */
     g_activity_obj = (*env)->NewGlobalRef(env, callbackTarget);
 
+    g_state.software = software;
     g_state.running = true;
     g_state.need_reconnect = true;
     pthread_create(&g_state.render_thread, NULL, render_thread_func, &g_state);
@@ -817,7 +908,7 @@ Java_andro_marchy_Native_nativeStop(
             (*g_jvm)->DetachCurrentThread(g_jvm);
     }
 
-    cleanup_dmabufs(&g_state);
+    cleanup_buffers(&g_state);
 
     pthread_mutex_lock(&cfg_lock);
     if (cfg_compatible_fd >= 0) {

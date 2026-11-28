@@ -11,11 +11,31 @@ set -uo pipefail
 conf=/root/.config/andromarchy/setup.conf
 done_mark=/root/.local/state/andromarchy/first-boot.done
 
+# Reconcile the guest's managed command paths even after initial setup.
+if [[ -x /opt/lotfix/install-command-shims ]]; then
+  /opt/lotfix/install-command-shims || exit 1
+fi
+
+if [[ -x /opt/lotfix/seed-iso-user && -f /opt/lotfix/omarchy-iso ]]; then
+  /opt/lotfix/seed-iso-user || echo "Omarchy user defaults will be retried on next startup" >&2
+fi
+if [[ -x /opt/lotfix/repair-mise-shims ]]; then
+  /opt/lotfix/repair-mise-shims || echo "Could not repair mise links" >&2
+fi
+
 # Language: glibc reads locales from LOCPATH directories (no locale-archive), one per locale. Compile Android's.
 loc=${LANG:-C.UTF-8}
 if [[ $loc != C.UTF-8 && ! -d /usr/lib/locale/$loc ]]; then
   base=${loc%%.*}
   [ -f "/usr/share/i18n/locales/$base" ] && localedef --no-archive -i "$base" -f UTF-8 "/usr/lib/locale/$loc" || true
+fi
+
+# Omarchy's desktop installer normally supplies the text used by ttfx.
+# Seed it for existing guests too, preserving any custom artwork.
+artwork=$HOME/.config/omarchy/branding/screensaver.txt
+logo=/usr/share/omarchy/logo.txt
+if [[ ! -e $artwork && ! -L $artwork && -s $logo ]]; then
+  mkdir -p "${artwork%/*}" && cp --update=none -- "$logo" "$artwork"
 fi
 
 [ -f "$done_mark" ] && exit 0

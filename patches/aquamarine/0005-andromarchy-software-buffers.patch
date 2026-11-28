@@ -1,0 +1,209 @@
+diff --git i/include/aquamarine/backend/Andromarchy.hpp w/include/aquamarine/backend/Andromarchy.hpp
+index 3b179bf..7f9bb8f 100644
+--- i/include/aquamarine/backend/Andromarchy.hpp
++++ w/include/aquamarine/backend/Andromarchy.hpp
+@@ -30,11 +30,15 @@ namespace Aquamarine {
+         virtual bool              isSynchronous();
+         virtual bool              good();
+         virtual SDMABUFAttrs      dmabuf();
++        virtual SSHMAttrs         shm();
++        virtual std::tuple<uint8_t*, uint32_t, size_t> beginDataPtr(uint32_t flags);
+ 
+         const int                 index; // slot in the Andromarchy buffer set
+ 
+       private:
+         SDMABUFAttrs attrs;
++        uint8_t* pixels = nullptr;
++        size_t pixelBytes = 0;
+     };
+ 
+     // Hands out the Andromarchy buffer set, one slot per acquire(); never allocates.
+diff --git i/src/allocator/Swapchain.cpp w/src/allocator/Swapchain.cpp
+index f1b81eb..222b096 100644
+--- i/src/allocator/Swapchain.cpp
++++ w/src/allocator/Swapchain.cpp
+@@ -57,7 +57,7 @@ bool Aquamarine::CSwapchain::reconfigure(const SSwapchainOptions& options_in) {
+ 
+     options = options_;
+     if (options.format == DRM_FORMAT_INVALID)
+-        options.format = buffers.at(0)->dmabuf().format;
++        options.format = buffers.at(0)->type() == BUFFER_TYPE_SHM ? buffers.at(0)->shm().format : buffers.at(0)->dmabuf().format;
+ 
+     allocator->getBackend()->log(AQ_LOG_DEBUG,
+                                  std::format("Swapchain: Reconfigured a swapchain to {} {} of length {}", options.size, fourccToName(options.format), options.length));
+@@ -70,7 +70,10 @@ SP<IBuffer> Aquamarine::CSwapchain::next(int* age) {
+ 
+     // Andromarchy: the Android consumer decides which buffer is free; render into that one, never round-robin.
+     if (auto impl = backendImpl.lock(); impl && impl->type() == AQ_BACKEND_ANDROMARCHY) {
+-        lastAcquired = ((CAndromarchyBackend*)impl.get())->selectedIndex() % buffers.size();
++        const auto selected = ((CAndromarchyBackend*)impl.get())->selectedIndex();
++        if (selected < 0 || buffers.empty())
++            return nullptr;
++        lastAcquired = selected % buffers.size();
+         if (age)
+             *age = 0; // slot order is the consumer's choice: buffer age is unknown, ask for a full repaint
+         return buffers.at(lastAcquired);
+diff --git i/src/backend/Andromarchy.cpp w/src/backend/Andromarchy.cpp
+index aafad45..ab62980 100644
+--- i/src/backend/Andromarchy.cpp
++++ w/src/backend/Andromarchy.cpp
+@@ -5,6 +5,8 @@
+ #include <cstring>
+ #include <vector>
+ #include <sys/eventfd.h>
++#include <sys/mman.h>
++#include <sys/stat.h>
+ #include <sys/timerfd.h>
+ #include <sys/inotify.h>
+ #include <fstream>
+@@ -63,18 +65,39 @@ const std::string& Aquamarine::CAndromarchyTouch::getName() {
+ 
+ Aquamarine::CAndromarchyBuffer::CAndromarchyBuffer(int index_, const SDMABUFAttrs& attrs_) : index(index_), attrs(attrs_) {
+     size = attrs.size;
++    if (attrs.modifier != ANDROMARCHY_SHM_MODIFIER)
++        return;
++
++    attrs.success = false;
++    const size_t width = size.x, height = size.y;
++    if (width == 0 || height == 0 || width > 8192 || height > 8192 ||
++        attrs.format != DRM_FORMAT_ABGR8888 || attrs.strides[0] != width * 4 || attrs.offsets[0] != 0)
++        return;
++
++    const size_t bytes = width * height * 4;
++    struct stat st{};
++    if (fstat(attrs.fds[0], &st) < 0 || st.st_size != static_cast<off_t>(bytes))
++        return;
++    void* mapping = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, attrs.fds[0], 0);
++    if (mapping == MAP_FAILED)
++        return;
++    pixels = static_cast<uint8_t*>(mapping);
++    pixelBytes = bytes;
++    attrs.success = true;
+ }
+ 
+ Aquamarine::CAndromarchyBuffer::~CAndromarchyBuffer() {
+-    events.destroy.emit(); // the fd belongs to the display producer, never close it here
++    events.destroy.emit(); // the fd belongs to the display producer
++    if (pixels)
++        munmap(pixels, pixelBytes);
+ }
+ 
+ eBufferCapability Aquamarine::CAndromarchyBuffer::caps() {
+-    return BUFFER_CAPABILITY_NONE;
++    return pixels ? BUFFER_CAPABILITY_DATAPTR : BUFFER_CAPABILITY_NONE;
+ }
+ 
+ eBufferType Aquamarine::CAndromarchyBuffer::type() {
+-    return BUFFER_TYPE_DMABUF;
++    return pixels ? BUFFER_TYPE_SHM : BUFFER_TYPE_DMABUF;
+ }
+ 
+ void Aquamarine::CAndromarchyBuffer::update(const CRegion& damage) {
+@@ -82,7 +105,7 @@ void Aquamarine::CAndromarchyBuffer::update(const CRegion& damage) {
+ }
+ 
+ bool Aquamarine::CAndromarchyBuffer::isSynchronous() {
+-    return false;
++    return pixels != nullptr;
+ }
+ 
+ bool Aquamarine::CAndromarchyBuffer::good() {
+@@ -90,7 +113,18 @@ bool Aquamarine::CAndromarchyBuffer::good() {
+ }
+ 
+ SDMABUFAttrs Aquamarine::CAndromarchyBuffer::dmabuf() {
+-    return attrs;
++    return pixels ? SDMABUFAttrs{} : attrs;
++}
++
++SSHMAttrs Aquamarine::CAndromarchyBuffer::shm() {
++    if (!pixels)
++        return {};
++    return {.success = true, .fd = attrs.fds[0], .format = attrs.format, .size = size,
++            .stride = static_cast<int>(attrs.strides[0])};
++}
++
++std::tuple<uint8_t*, uint32_t, size_t> Aquamarine::CAndromarchyBuffer::beginDataPtr(uint32_t flags) {
++    return {pixels, attrs.format, pixelBytes};
+ }
+ 
+ // ---- allocator ----
+@@ -329,7 +363,19 @@ bool Aquamarine::CAndromarchyBackend::importBuffers() {
+         attrs.offsets[0] = info.offset;
+         attrs.strides[0] = info.stride;
+         attrs.fds[0]     = fd;
+-        buffers.emplace_back(SP<IBuffer>(new CAndromarchyBuffer(i, attrs)));
++        const bool software = getenv("ANDROMARCHY_SOFTWARE");
++        if (software != (info.modifier == ANDROMARCHY_SHM_MODIFIER)) {
++            backend->log(AQ_LOG_ERROR, "andromarchy: Android and Arch selected different display buffer types");
++            buffers.clear();
++            return false;
++        }
++        auto buffer = makeShared<CAndromarchyBuffer>(i, attrs);
++        if (!buffer->good()) {
++            backend->log(AQ_LOG_ERROR, "andromarchy: failed to map software frame buffer");
++            buffers.clear();
++            return false;
++        }
++        buffers.emplace_back(std::move(buffer));
+     }
+ 
+     if (buffers.empty()) {
+@@ -572,7 +618,8 @@ void Aquamarine::CAndromarchyBackend::onReconnectTimer() {
+         opts.size   = size;
+         allocator->nextSlot = 0;
+         output->swapchain->reconfigure(opts);
+-        output->consumerReady = true;
++        output->refreshPending = false;
++        output->consumerReady = !getenv("ANDROMARCHY_SOFTWARE");
+         output->scheduleFrame(IOutput::AQ_SCHEDULE_NEEDS_FRAME);
+     }
+ 
+@@ -631,6 +678,8 @@ void Aquamarine::CAndromarchyBackend::onReady() {
+ std::vector<SDRMFormat> Aquamarine::CAndromarchyBackend::getRenderFormats() {
+     if (buffers.empty())
+         return {};
++    if (const auto shm = buffers.at(0)->shm(); shm.success)
++        return {SDRMFormat{.drmFormat = shm.format, .modifiers = {DRM_FORMAT_MOD_LINEAR}}};
+     const auto attrs = buffers.at(0)->dmabuf();
+     return {SDRMFormat{.drmFormat = attrs.format, .modifiers = {attrs.modifier}}};
+ }
+@@ -646,10 +695,13 @@ bool Aquamarine::CAndromarchyBackend::createOutput(const std::string& name) {
+ 
+     output = SP<CAndromarchyOutput>(new CAndromarchyOutput(name.empty() ? "ANDROMARCHY-1" : name, self));
+     output->self = output;
++    output->consumerReady = !getenv("ANDROMARCHY_SOFTWARE");
+     orientPhysicalSize(output.get(), size);
+     output->modes.emplace_back(SP<SOutputMode>(new SOutputMode(size, (unsigned int)refreshmHz, true)));
+     output->swapchain = CSwapchain::create(allocator, self.lock());
+     backend->events.newOutput.emit(SP<IOutput>(output));
++    if (!output->consumerReady)
++        output->scheduleFrame(IOutput::AQ_SCHEDULE_NEEDS_FRAME);
+     return true;
+ }
+ 
+@@ -670,6 +722,10 @@ int Aquamarine::CAndromarchyBackend::bufferCount() const {
+ }
+ 
+ int Aquamarine::CAndromarchyBackend::selectedIndex() const {
++    // The consumer copies the single software buffer between refresh-done and
++    // the next buffer-ready event. Keep the producer out of it in that interval.
++    if (getenv("ANDROMARCHY_SOFTWARE") && output && !output->consumerReady)
++        return -1;
+     return display ? get_selected_idx(display) : 0;
+ }
+ 
+diff --git i/src/backend/andromarchy/protocol.h w/src/backend/andromarchy/protocol.h
+index c76b506..2172b36 100644
+--- i/src/backend/andromarchy/protocol.h
++++ w/src/backend/andromarchy/protocol.h
+@@ -19,6 +19,9 @@
+ 
+ #define MAX_BUFS 8
+ 
++/* The offered FD is a linear RGBA memfd rather than a gralloc DMA-BUF. */
++#define ANDROMARCHY_SHM_MODIFIER UINT64_MAX
++
+ struct ctrl_msg {
+     uint32_t type;
+     uint32_t size;

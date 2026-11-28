@@ -113,8 +113,12 @@ connected. The **⌨** icon in the bar shows or hides it at any time.
 
 - **App store**: GNOME Software, with Flathub. Flatpak apps run on the tablet's GPU. If the store is empty, run this in a terminal: `flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo`
 - **Terminal**: `sudo pacman -S <package>` for Arch Linux packages, `yay -S <package>` for the AUR.
-- Andromarchy's own components (graphics drivers, compositor, keyboard) are protected: an install or a full update
-  (`sudo pacman -Syu`, `omarchy-update`) cannot replace them. If an update needs attention, a notification says so.
+- Use **Update → Omarchy** from the desktop menu or run `omarchy update` to update the Arch guest packages. Run
+  `omarchy update --check` to preview the transaction. Pacman keeps the patched compositor, graphics drivers, and
+  dependencies with incompatible library versions on their current versions.
+- Andromarchy manages its guest command replacements through `/etc/pacman.d/andromarchy-command-shims.conf`.
+  Package updates preserve the replacements, including when apps call `/usr/bin/sudo` or `/usr/bin/pkexec` directly.
+  Keep your own pacman options in `/etc/pacman.conf` and desktop preferences in your home directory.
 
 ## Checking that everything works
 

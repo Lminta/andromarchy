@@ -79,7 +79,7 @@ static void chromium_no_sandbox(int argc, char **argv)
     for (int i = 1; i < argc; i++)
         if (strcmp(argv[i], "--no-sandbox") == 0 || strncmp(argv[i], "--type=", 7) == 0)
             return; // already done, or a child process (the browser forwards the switch)
-    int kgsl = access("/dev/kgsl-3d0", R_OK | W_OK) == 0;
+    int kgsl = !getenv("ANDROMARCHY_SOFTWARE") && access("/dev/kgsl-3d0", R_OK | W_OK) == 0;
     for (int i = 1; i < argc && kgsl; i++)
         if (strncmp(argv[i], "--render-node-override", 22) == 0)
             kgsl = 0; // the user's own choice
@@ -1023,15 +1023,22 @@ static int at_path(int dirfd, const char *name, char *out, size_t n)
     if (len <= 0)
         return -1;
     dir[len] = 0;
-    // /proc can answer with the real host path (/data/data/<pkg>/... or /data/user/0/<pkg>/...): the guest form
+    // /proc can answer with a real path. Strip only this rootfs, allowing
+    // Android's two equivalent spellings of the primary user's app directory.
     const char *base = getenv("FAKECHROOT_BASE");
+    const char *host = dir;
     const char *d = dir;
-    if (base) {
-        const char *pkg = strstr(base, "/files/"); // .../<pkg>/files/rootfs: compare from the package on
-        const char *dpkg = pkg ? strstr(dir, pkg) : NULL;
-        if (dpkg && (strncmp(dir, "/data/data/", 11) == 0 || strncmp(dir, "/data/user/0/", 13) == 0) &&
-            strncmp(dpkg, pkg, strlen(pkg)) == 0)
-            d = dpkg + strlen(pkg);
+    if (base && *base) {
+        if (strncmp(base, "/data/data/", 11) == 0 && strncmp(host, "/data/user/0/", 13) == 0) {
+            base += 11;
+            host += 13;
+        } else if (strncmp(base, "/data/user/0/", 13) == 0 && strncmp(host, "/data/data/", 11) == 0) {
+            base += 13;
+            host += 11;
+        }
+        size_t len = strlen(base);
+        if (strncmp(host, base, len) == 0 && (host[len] == '/' || host[len] == '\0'))
+            d = host + len;
     }
     return snprintf(out, n, "%s/%s", d, name) < (int)n ? 0 : -1;
 }

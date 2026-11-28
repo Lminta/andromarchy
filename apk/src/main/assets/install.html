@@ -16,12 +16,10 @@
   .word { font: 22px 'OmarchyFont', monospace; letter-spacing: .12em; color: var(--g); text-shadow: 0 0 12px rgba(156,212,98,.4); }
   .vsep { width: 1px; height: 16px; background: var(--line); }
   .title { font-size: 18px; font-weight: 600; }
-  .script { display: flex; gap: 6px; align-items: center; padding: 4px 10px; border-radius: 4px; background: #1e1f2a; border: 1px solid var(--line); color: var(--g); font: 11px monospace; }
-  @media (max-width: 640px) { .script, .vsep { display: none; } .title { font-size: 15px; } }
+  @media (max-width: 640px) { .vsep { display: none; } .title { font-size: 15px; } }
   main { max-width: 48rem; margin: 0 auto; padding: 24px 16px; }
   .card { background: var(--low); border: 1px solid rgba(66,73,58,.3); border-radius: 12px; padding: 24px; }
   .head { border-bottom: 1px solid rgba(66,73,58,.2); padding-bottom: 8px; margin-bottom: 16px; }
-  .kicker { color: var(--g); font: 600 12px monospace; letter-spacing: .05em; margin-bottom: 4px; }
   h1 { margin: 0; font-size: 22px; line-height: 28px; font-weight: 600; letter-spacing: -.01em; }
   .sub { color: var(--mut); margin: 6px 0 0; }
   label, .lbl { display: block; color: var(--mut); font: 600 12px monospace; letter-spacing: .05em; margin: 16px 0 6px; }
@@ -38,42 +36,69 @@
   .prog { margin-top: 16px; padding: 16px; border-radius: 8px; background: var(--c); border: 1px solid rgba(66,73,58,.3); display: none; }
   .prog .row { display: flex; justify-content: space-between; gap: 8px; font: 11px monospace; }
   .prog .row b { color: var(--g); }
-  .prog .what { color: var(--out); font: 11px monospace; margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .prog .what { color: var(--mut); font: 12px monospace; margin-top: 6px; overflow-wrap: anywhere; }
   .track { height: 10px; margin-top: 8px; background: var(--dim); border-radius: 99px; overflow: hidden; border: 1px solid rgba(66,73,58,.3); }
   #fill { height: 100%; width: 0; background: var(--g); border-radius: 99px; transition: width .15s; }
+  #fill.indeterminate { width: 28%; animation: progress 1.3s ease-in-out infinite alternate; }
+  @keyframes progress { to { transform: translateX(250%); } }
   #err { color: #ffb4ab; margin-top: 12px; display: none; }
   button { width: 100%; margin-top: 16px; padding: 12px 16px; border: 0; border-radius: 8px; background: var(--g); color: #0d1117; font: bold 18px system-ui, sans-serif; display: flex; align-items: center; justify-content: center; gap: 8px; }
   button:active { transform: scale(.98); } button:disabled { opacity: .5; }
+  button[hidden], div[hidden] { display: none; }
+  #pause, #settings { background: var(--hi); color: var(--tx); }
 </style>
 </head>
 <body>
 <header><div class="in">
   <div style="display:flex;align-items:center;gap:16px"><span class="word">ANDROMARCHY</span><span class="vsep"></span><span class="title">Initial Environment Setup</span></div>
-  <span class="script">&gt;_ andromarchy-init</span>
 </div></header>
 <main><div class="card">
   <div class="head">
-    <div class="kicker">IDENTITY &amp; KEYMAP</div>
-    <h1>Configure Your Profile</h1>
-    <p class="sub">Omarchy (Arch Linux + Hyprland) on Android. Language and time zone follow Android. Then the system download (about 2 GB).</p>
+    <h1>Set up your Linux desktop</h1>
+    <p class="sub" id="source"></p>
+  </div>
+  <div id="account" hidden>
+    <label for="username">LINUX USERNAME</label>
+    <input id="username" required maxlength="31" autocapitalize="none" autocomplete="username" spellcheck="false">
+    <label for="password">LINUX PASSWORD</label>
+    <input id="password" type="password" required maxlength="128" autocomplete="new-password">
+    <label for="confirm">CONFIRM PASSWORD</label>
+    <input id="confirm" type="password" required maxlength="128" autocomplete="new-password">
+    <label for="zone">TIMEZONE</label>
+    <input id="zone" list="zones" required autocapitalize="none" spellcheck="false">
+    <datalist id="zones"></datalist>
   </div>
   <label for="name">FULL NAME</label>
-  <input id="name" type="text" placeholder="Optional" autocomplete="name">
+  <input id="name" type="text" maxlength="100" autocomplete="name">
   <label for="email">EMAIL / GIT COMMIT IDENTITY</label>
-  <input id="email" type="email" placeholder="Optional" autocomplete="email">
+  <input id="email" type="email" maxlength="254" autocomplete="email">
   <div class="lbl">KEYBOARD LAYOUTS <span style="color:var(--out);font-weight:normal">— the first is your physical keyboard's; the on-screen keyboard cycles through all</span></div>
   <div class="layouts" id="layouts"></div>
-  <div class="prog" id="prog">
-    <div class="row"><span>Install progress <span style="color:var(--out)">// rootfs</span></span><b id="pct">0%</b></div>
+  <div class="prog" id="prog" role="status">
+    <div class="row"><span>Install progress</span><b id="pct"></b></div>
     <div class="track"><div id="fill"></div></div>
     <div class="what" id="what"></div>
   </div>
-  <div id="err"></div>
-  <button id="go" type="button">Save &amp; Install <span style="font-size:20px">→</span></button>
+  <div id="err" role="alert"></div>
+  <button id="go" type="button">Install Omarchy</button>
+  <button id="pause" type="button" hidden>Pause download</button>
+  <button id="settings" type="button" hidden>Installer settings</button>
 </div></main>
 <script>
-  // A (Java, InstallActivity): layouts() = [{id, label, on}], install(name, email, "fr,us").
-  // Java calls progress(permille, text) and failed(message).
+  const byId = id => document.getElementById(id);
+  const official = A.officialIso();
+  byId('account').hidden = !official;
+  byId('source').textContent = official
+    ? 'Setup downloads the official ARM64 Omarchy ISO. You can pause the download and resume it later.'
+    : 'Setup installs the Andromarchy guest with your keyboard layouts and Git identity.';
+  if (official) {
+    byId('zone').value = A.defaultTimezone();
+    for (const zone of JSON.parse(A.timezones())) {
+      const option = document.createElement('option');
+      option.value = zone;
+      byId('zones').appendChild(option);
+    }
+  }
   const order = []; // selection order: the first chosen is the physical keyboard's
   for (const l of JSON.parse(A.layouts())) {
     const d = document.createElement('div');
@@ -86,15 +111,52 @@
     d.onclick = () => { const i = order.indexOf(l.id); i >= 0 ? order.splice(i, 1) : order.push(l.id); document.querySelectorAll('.opt').forEach(o => o.paint()); };
     d.paint = paint;
     if (l.on) order.push(l.id);
-    layouts.appendChild(d);
+    byId('layouts').appendChild(d);
   }
   document.querySelectorAll('.opt').forEach(o => o.paint());
+  const go = byId('go'), pause = byId('pause'), err = byId('err');
   go.onclick = () => {
-    go.disabled = true; err.style.display = 'none'; prog.style.display = 'block';
-    A.install(name.value, email.value, (order.length ? order : ['us']).join(','));
+    const value = id => byId(id).value;
+    if (official && value('password') !== value('confirm')) {
+      err.textContent = 'The passwords do not match.';
+      err.style.display = 'block';
+      return;
+    }
+    A.install(value('username'), value('password'), value('name'), value('email'), value('zone'),
+      (order.length ? order : ['us']).join(','));
+    showStatus();
   };
-  function progress(pm, text) { const p = pm >= 0 ? (pm / 10).toFixed(1) + '%' : ''; pct.textContent = p; if (pm >= 0) fill.style.width = p; what.textContent = text; }
-  function failed(m) { err.textContent = 'Install failed: ' + m + ' — check the connection and retry.'; err.style.display = 'block'; go.disabled = false; }
+  pause.onclick = () => { pause.disabled = true; A.pause(); };
+  byId('settings').onclick = () => A.openSettings();
+  let previous;
+  function showStatus() {
+    const status = A.status();
+    if (status === previous) return;
+    previous = status;
+    const [phase, progress, message, canPause] = JSON.parse(status);
+    const busy = phase === 'running' || phase === 'done';
+    const percent = progress < 0 ? '' : (progress / 10).toFixed(1) + '%';
+    document.querySelectorAll('input').forEach(input => input.disabled = busy);
+    go.disabled = busy;
+    go.hidden = busy;
+    byId('settings').hidden = !official || busy;
+    go.textContent = phase === 'paused' ? 'Resume download' : phase === 'failed' ? 'Retry setup' : 'Install Omarchy';
+    pause.hidden = !canPause;
+    pause.disabled = false;
+    byId('prog').style.display = ['running', 'paused', 'done'].includes(phase) ? 'block' : 'none';
+    byId('pct').textContent = percent;
+    byId('fill').style.width = percent;
+    byId('fill').classList.toggle('indeterminate', busy && progress < 0);
+    byId('what').textContent = message;
+    err.textContent = phase === 'failed' ? message : '';
+    err.style.display = phase === 'failed' ? 'block' : 'none';
+    if (phase === 'done') {
+      byId('password').value = byId('confirm').value = '';
+      A.finishInstall();
+    }
+  }
+  setInterval(showStatus, 250);
+  showStatus();
 </script>
 </body>
 </html>

@@ -27,6 +27,9 @@ import android.os.Bundle;
 import android.os.IBinder;
 import android.os.ParcelFileDescriptor;
 import android.os.RemoteException;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.OsConstants;
 import android.util.Log;
 import android.util.SparseArray;
 import android.view.Display;
@@ -48,6 +51,9 @@ import android.widget.FrameLayout;
 import android.widget.Toast;
 import android.util.DisplayMetrics;   // ADDED
 
+import java.io.File;
+import java.io.FileDescriptor;
+import java.io.InterruptedIOException;
 import java.nio.charset.StandardCharsets;
 
 
@@ -84,7 +90,7 @@ public class MainActivity extends Activity
     // the AAudio playback stream while this window is in the foreground.
     private AudioManager mAudioManager;
     private AudioFocusRequest mAudioFocusRequest;
-    private static final String DEFAULT_SOCKET_PATH = "/data/data/andro.marchy/files/run/andromarchy/display_daemon.sock";
+    private static final String LEGACY_SOCKET_PATH = "/data/data/andro.marchy/files/run/andromarchy/display_daemon.sock";
     private static final String KEY_ACCESSIBILITY_ENABLED = "accessibility_key_intercept";
     private static final String KEY_EXTRA_KEYS_ENABLED = "extra_keys_bar";
     private static final String KEY_AUTO_SHOW_EXTRA_KEYS = "auto_show_extra_keys";
@@ -232,14 +238,15 @@ public class MainActivity extends Activity
     // Termux-side Binder bridge instead of calling connect() from this UID.
     private void applyConnectionConfig() {
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        String sock = prefs.getString(KEY_SOCKET_PATH, DEFAULT_SOCKET_PATH);
-        if (sock == null || sock.trim().isEmpty())
-            sock = DEFAULT_SOCKET_PATH;
+        String defaultSocket = SessionService.daemonSocket(this).getPath();
+        String sock = prefs.getString(KEY_SOCKET_PATH, defaultSocket).trim();
+        if (sock.isEmpty() || sock.equals(LEGACY_SOCKET_PATH))
+            sock = defaultSocket;
         boolean useRoot = prefs.getBoolean(KEY_USE_ROOT, false);
         String helperPath = getApplicationInfo().nativeLibraryDir + "/libfdhelper.so";
         String bridgePath = getCacheDir().getAbsolutePath() + "/andromarchy_fdbridge.sock";
         Native.nativeSetCompatibleMode(BuildConfig.COMPATIBLE);
-        Native.nativeConfigure(sock.trim(), useRoot, helperPath, bridgePath);
+        Native.nativeConfigure(sock, useRoot, helperPath, bridgePath, SessionService.softwareRendering(this));
         if (BuildConfig.COMPATIBLE)
             attachCompatibleFd();
         int customW = prefs.getInt("custom_width", 0);
@@ -325,6 +332,8 @@ public class MainActivity extends Activity
         getWindow().setDecorFitsSystemWindows(false);
 
         surfaceView = new SurfaceView(this);
+        if (SessionService.softwareRendering(this))
+            surfaceView.getHolder().setFormat(android.graphics.PixelFormat.RGBA_8888);
         surfaceView.setFocusable(true);
         surfaceView.setFocusableInTouchMode(true);
         surfaceView.setOnDragListener(new DropTarget(this)); // Android drag and drop -> ~/Downloads / clipboard
@@ -687,6 +696,8 @@ public class MainActivity extends Activity
     @Override
     protected void onResume() {
         super.onResume();
+        if (redirected)
+            return;
         mPipTransitionPending = false;
 
         requestMediaAudioFocus();
@@ -705,11 +716,9 @@ public class MainActivity extends Activity
         // Show settings notification while in foreground, unless disabled in Settings.
         if (getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
                 .getBoolean(KEY_NOTIFICATION_ENABLED, true)) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-                    && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
-                            != PackageManager.PERMISSION_GRANTED) {
-                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1003);
-            } else {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
+                    || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                            == PackageManager.PERMISSION_GRANTED) {
                 showSettingsNotification();
             }
         } else {
@@ -1037,6 +1046,10 @@ public class MainActivity extends Activity
 
     @Override
     public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+        // A native buffer format change can report the same layout size on One UI.
+        // Preserve the negotiated frame and input channels until the surface actually resizes.
+        if (surfaceReady && width == viewWidth && height == viewHeight && SessionService.softwareRendering(this))
+            return;
         Log.i(TAG, "surfaceChanged: " + width + "x" + height);
         viewWidth = width;
         viewHeight = height;
@@ -1237,6 +1250,17 @@ public class MainActivity extends Activity
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
+        if (!isMouseEvent(event)) {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN)
+                screensaverWakeTouch = wakeScreensaver();
+            if (screensaverWakeTouch) {
+                // Keep the wake gesture from activating whatever is behind the screensaver.
+                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL)
+                    screensaverWakeTouch = false;
+                return true;
+            }
+        }
         if (event.getActionMasked() == MotionEvent.ACTION_DOWN && !surfaceView.isFocused())
             surfaceView.requestFocus();
         if (event.getActionMasked() == MotionEvent.ACTION_UP && mPointerCaptureEnabled)
@@ -2099,6 +2123,30 @@ public class MainActivity extends Activity
     // 原有 handleTouchEvent 一字未改
     private boolean redirected; // first launch: handed over to InstallActivity in onCreate
     private Backlight backlight; // a FileObserver must stay referenced, or it stops when collected
+    private boolean screensaverWakeTouch;
+
+    private boolean wakeScreensaver() {
+        if (BuildConfig.COMPATIBLE)
+            return false;
+        File pipe = new File(SessionService.runDir(this), "screensaver-touch");
+        FileDescriptor fd;
+        try {
+            // Opening a FIFO without a reader fails immediately, including after a crash.
+            fd = Os.open(pipe.getPath(), OsConstants.O_WRONLY | OsConstants.O_NONBLOCK | OsConstants.O_NOFOLLOW, 0);
+        } catch (ErrnoException e) {
+            return false;
+        }
+        try {
+            return OsConstants.S_ISFIFO(Os.fstat(fd).st_mode) && Os.write(fd, new byte[] {1}, 0, 1) == 1;
+        } catch (ErrnoException | InterruptedIOException e) {
+            return false;
+        } finally {
+            try {
+                Os.close(fd);
+            } catch (ErrnoException ignored) {
+            }
+        }
+    }
 
     private boolean handleTouchEvent(MotionEvent event) {
         int action = event.getActionMasked();

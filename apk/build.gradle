@@ -5,6 +5,15 @@ plugins {
     id "com.android.application" version "9.4.0"
 }
 
+def guestFixesAssets = layout.buildDirectory.dir("generated/guest-fixes-assets")
+def guestGraphics = providers.gradleProperty("andromarchyGuestGraphics").orNull
+def isoBundle = providers.gradleProperty("andromarchyIsoBundle").orNull
+def isolatedInstall = providers.gradleProperty("andromarchyIsolatedInstall").isPresent()
+if (isoBundle && !guestGraphics)
+    throw new GradleException("The ISO installer requires andromarchyGuestGraphics for compositor repairs")
+def rootfsUrl = providers.gradleProperty("andromarchyRootfsUrl")
+        .getOrElse("https://github.com/lotfibennour/andromarchy/releases/latest/download/lotfix-rootfs.tar.gz")
+
 android {
     namespace = "andro.marchy" // Java package of the imported code, kept to limit the diff with upstream
     compileSdk = 36
@@ -22,8 +31,11 @@ android {
         // Gradle warning; Android installs and runs such apps.
         minSdk = 30
         targetSdk = 28
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 8
+        versionName = "1.1.3"
+        manifestPlaceholders = [appLabel: isolatedInstall ? "Andromarchy Setup Test" : "Andromarchy"]
+        buildConfigField "String", "ROOTFS_URL", groovy.json.JsonOutput.toJson(rootfsUrl)
+        buildConfigField "boolean", "ISO_INSTALLER", isoBundle ? "true" : "false"
         // The imported code also has a "compatible" transport (Binder bridge from a separate Termux); here the
         // daemon runs in this app, so the display connects to its socket directly.
         buildConfigField "boolean", "COMPATIBLE", "false"
@@ -41,11 +53,36 @@ android {
     }
 
     ndkVersion = "28.2.13676358"
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    sourceSets.main.assets.srcDir(guestFixesAssets.get().asFile)
+    if (isoBundle) {
+        def bundle = file(isoBundle)
+        for (def path in ["assets/iso-tools/guest-runtime.tar", "jniLibs/arm64-v8a/libiso-musl.so"]) {
+            if (!new File(bundle, path).isFile())
+                throw new GradleException("Missing ISO installer asset: " + path)
+        }
+        sourceSets.main.assets.srcDir(new File(bundle, "assets"))
+        sourceSets.main.jniLibs.srcDir(new File(bundle, "jniLibs"))
+    }
 
     externalNativeBuild {
         cmake {
             path = file("src/main/jni/CMakeLists.txt")
         }
+    }
+
+    def virglBundle = providers.gradleProperty("andromarchyVirglBundle").orNull
+    if (virglBundle) {
+        def bundle = file(virglBundle)
+        for (def name in ["libvirglserver.so", "libvirglrenderer.so", "libepoxy.so"]) {
+            if (!new File(bundle, "jniLibs/arm64-v8a/" + name).isFile())
+                throw new GradleException("Missing VirGL library: " + name)
+        }
+        sourceSets.main.jniLibs.srcDir(new File(bundle, "jniLibs"))
+        sourceSets.main.assets.srcDir(new File(bundle, "assets"))
     }
 
     packaging {
@@ -78,12 +115,79 @@ android {
         }
         debug {
             if (signingFile) signingConfig = signingConfigs.andromarchy
+            if (isolatedInstall) applicationIdSuffix ".setup"
         }
     }
 
     lint {
         // Imported code calls API 30+ methods behind runtime checks; targetSdk 28 is deliberate (see above).
         abortOnError = false
+    }
+}
+
+// Ship the guest-side compatibility files from their canonical sources.
+def guestFixes = [
+    "../native/andromarchy-update.sh": "usr/local/bin/andromarchy-update",
+    "../native/install-command-shims.sh": "opt/lotfix/install-command-shims",
+    "../native/first-boot.sh": "opt/lotfix/first-boot.sh",
+    "../native/first-session.sh": "opt/lotfix/first-session.sh",
+    "../native/setup-software-store.sh": "opt/lotfix/setup-software-store",
+    "../native/repair-mise-shims.py": "opt/lotfix/repair-mise-shims",
+    "../native/nm-online-android.sh": "usr/local/bin/nm-online",
+    "../native/sudo-shim.sh": "usr/local/bin/sudo",
+    "../native/fakeroot-run.sh": "opt/lotfix/fakeroot-run",
+    "../native/sudo-auth.py": "opt/lotfix/sudo-auth",
+    "../native/pkexec-shim.sh": "usr/local/bin/pkexec",
+    "../native/systemctl-wrapper.sh": "usr/local/bin/systemctl",
+    "../native/systemd-run-shim.sh": "usr/local/bin/systemd-run",
+    "../native/bwrap-flatpak.py": "usr/local/bin/bwrap",
+    "../native/andromarchy-selftest.sh": "usr/local/bin/andromarchy-selftest",
+    "../omarchy/omarchy-android-patches.sh": "usr/local/bin/omarchy-android-patches",
+]
+if (isoBundle) {
+    guestFixes += [
+        "../native/install-iso-guest.sh": "opt/lotfix/install-iso-guest",
+        "../native/seed-iso-user.sh": "opt/lotfix/seed-iso-user",
+        "../native/repair-omarchy-guest.sh": "opt/lotfix/repair-omarchy-guest",
+        "../native/patch-glibc-syscalls.py": "opt/lotfix/patch-glibc-syscalls.py",
+        "../native/fix-abs-needed.sh": "opt/lotfix/fix-abs-needed.sh",
+        "../native/andromarchy-protect.py": "usr/local/bin/andromarchy-protect",
+        "../native/00-andromarchy-protect-save.hook": "etc/pacman.d/hooks/00-andromarchy-protect-save.hook",
+        "../native/zz-andromarchy-protect.hook": "etc/pacman.d/hooks/zz-andromarchy-protect.hook",
+        "../native/zz-andromarchy-omarchy.hook": "etc/pacman.d/hooks/zz-andromarchy-omarchy.hook",
+        "../native/lotfix-glibc.hook": "usr/share/libalpm/hooks/zz-lotfix-glibc.hook",
+        "../native/lotfix-abs-needed.hook": "usr/share/libalpm/hooks/zz-lotfix-abs-needed.hook",
+    ]
+}
+if (guestGraphics) {
+    for (def path : ["usr/bin/Hyprland", "usr/bin/hyprctl", "usr/lib/libaquamarine.so.0.15.1"]) {
+        def binary = new File(file(guestGraphics), path)
+        if (!binary.isFile()) throw new GradleException("Missing guest graphics file: ${binary}")
+        guestFixes[binary.path] = path
+    }
+}
+tasks.register("stageGuestFixes", Sync) {
+    into(guestFixesAssets)
+    guestFixes.each { source, destination ->
+        def target = new File(destination)
+        from(source) {
+            into("guest-fixes/files/${target.parent}")
+            rename { target.name }
+        }
+    }
+    doLast {
+        def root = new File(destinationDir, "guest-fixes")
+        def manifest = guestFixes.values().sort().collect { path ->
+            def digest = java.security.MessageDigest.getInstance("SHA-256")
+            def input = new File(root, "files/${path}")
+            input.withInputStream { stream ->
+                byte[] buffer = new byte[65536]
+                int size
+                while ((size = stream.read(buffer)) != -1) digest.update(buffer, 0, size)
+            }
+            "${digest.digest().encodeHex()} ${path}"
+        }
+        new File(root, "manifest").text = manifest.join("\n") + "\n"
     }
 }
 
@@ -118,5 +222,5 @@ tasks.register("buildExecutables") {
         }
     }
 }
-tasks.named("preBuild") { dependsOn("buildExecutables") }
+tasks.named("preBuild") { dependsOn("buildExecutables", "stageGuestFixes") }
 

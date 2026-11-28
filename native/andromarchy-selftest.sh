@@ -8,13 +8,7 @@ V=${1:-}
 # taken from the Omarchy shell, which Hyprland started.
 qs=$(pgrep -x quickshell | head -1)
 [ -n "$qs" ] && while IFS= read -r -d '' kv; do case $kv in
-  DBUS_*|DISPLAY=*|WAYLAND_DISPLAY=*|XDG_RUNTIME_DIR=*|LIBVA_*|TERMUX_VA_*|MESA_*|FD_*|TU_*|TURNIP_*|GALLIUM_*|ANDROMARCHY*|XWAYLAND_*|EGL_*) export "$kv";;
-esac; done < /proc/$qs/environ
-# Same environment as the session's apps (bus addresses, DISPLAY, VA-API...), wherever this runs from (adb, ssh):
-# taken from the Omarchy shell, which Hyprland started.
-qs=$(pgrep -x quickshell | head -1)
-[ -n "$qs" ] && while IFS= read -r -d '' kv; do case $kv in
-  DBUS_*|DISPLAY=*|WAYLAND_DISPLAY=*|XDG_RUNTIME_DIR=*|LIBVA_*|TERMUX_VA_*|MESA_*|FD_*|TU_*|TURNIP_*|GALLIUM_*|ANDROMARCHY*|XWAYLAND_*|EGL_*) export "$kv";;
+  DBUS_*|DISPLAY=*|WAYLAND_DISPLAY=*|XDG_RUNTIME_DIR=*|LIBVA_*|TERMUX_VA_*|MESA_*|FD_*|TU_*|TURNIP_*|GALLIUM_*|LIBGL_*|ANDROMARCHY*|XWAYLAND_*|EGL_*) export "$kv";;
 esac; done < /proc/$qs/environ
 pass=0; fail=0; failed=()
 t() { # t "name" command...: PASS if the command succeeds within 20 s
@@ -40,11 +34,16 @@ t "touch gestures (hyprgrass)"      sh -c 'hyprctl plugin list | grep -q hyprgra
 
 section "GPU"
 t "Hyprland renders with our Mesa"  sh -c 'grep -q libgallium /proc/$(pgrep -x Hyprland | head -1)/maps'
-t "OpenGL on Adreno (Wayland)"      sh -c 'eglinfo -B -p wayland | grep -q "renderer: Adreno"'
-t "Vulkan on Adreno (Turnip)"       sh -c 'vulkaninfo --summary | grep -q "deviceName.*Adreno"'
-t "X11 apps on the GPU (glamor)"    sh -c 'grep -q "KGSL surfaceless EGL backend" /data/user/0/andro.marchy/files/run/hyprland.log'
-t "X11 OpenGL direct on Adreno"     sh -c 'glxinfo -B | grep -q "direct rendering: Yes" && glxinfo -B | grep -q "renderer string: Adreno"'
-t "hardware video (VA-API termuxva)" sh -c 'vainfo 2>&1 | grep -q "VAProfile"'
+if [ "${ANDROMARCHY_SOFTWARE:-}" = 1 ]; then
+  t "OpenGL on llvmpipe (Wayland)" sh -c 'eglinfo -B -p wayland | grep -qi "renderer.*llvmpipe"'
+  t "X11 OpenGL on llvmpipe"       sh -c 'glxinfo -B | grep -qi "renderer string: llvmpipe"'
+else
+  t "OpenGL on Adreno (Wayland)"      sh -c 'eglinfo -B -p wayland | grep -q "renderer: Adreno"'
+  t "Vulkan on Adreno (Turnip)"       sh -c 'vulkaninfo --summary | grep -q "deviceName.*Adreno"'
+  t "X11 apps on the GPU (glamor)"    sh -c 'grep -q "KGSL surfaceless EGL backend" "$XDG_RUNTIME_DIR/hyprland.log"'
+  t "X11 OpenGL direct on Adreno"     sh -c 'glxinfo -B | grep -q "direct rendering: Yes" && glxinfo -B | grep -q "renderer string: Adreno"'
+  t "hardware video (VA-API termuxva)" sh -c 'vainfo 2>&1 | grep -q "VAProfile"'
+fi
 
 section "Sound, microphone, camera"
 t "PipeWire running"                pgrep -x pipewire

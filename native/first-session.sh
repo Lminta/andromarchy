@@ -1,19 +1,18 @@
 #!/bin/bash
 # /opt/lotfix/first-session.sh (Hyprland autostart, once): the part of Omarchy's first run that needs the running
 # session (D-Bus for dconf, the notification daemon): install/user/first-run/{gnome-theme,gtk-primary-paste,welcome}.
+/opt/lotfix/setup-software-store >"${XDG_RUNTIME_DIR:-/tmp}/software-store.log" 2>&1 &
+if [[ -f /opt/lotfix/omarchy-iso && -x /usr/bin/mise ]]; then
+  # The lazy npm-backed tools need Node installed before their first launch.
+  (
+    if ! MISE_OFFLINE=true mise where node >/dev/null 2>&1; then
+      mise install node
+    fi
+    /opt/lotfix/repair-mise-shims
+  ) >"${XDG_RUNTIME_DIR:-/tmp}/mise-setup.log" 2>&1 &
+fi
 mark=/root/.local/state/andromarchy/first-session.done
 [ -f "$mark" ] && exit 0
-# App store (GNOME Software): Flathub for this user (no system helper here; per-user installs, bwrap-flatpak.py runs them).
-flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-# On a new install, GNOME Software's first install failed until the CLI had made these (the repo's temp dir, the
-# exports): there from the start.
-mkdir -p ~/.local/share/flatpak/repo/tmp ~/.local/share/flatpak/exports/share/applications \
-  ~/.local/share/flatpak/exports/share/icons ~/.local/share/flatpak/exports/bin
-# Flathub's graphics drivers stay out (~1.8 GB): apps run on our Mesa (bwrap-flatpak.py's host_gl).
-flatpak --user mask 'org.freedesktop.Platform.GL.*'
-flatpak --user mask 'org.freedesktop.Platform.GL32.*'
-# Translations of Flatpak runtimes: the user's language and English only (GNOME's all-language one was 1.6 GB).
-flatpak --user config --set languages "${LANG%%_*};en"
 sleep 5 # the shell's notification service comes up with the bar
 # The on-screen keyboard's bar icon (Squeekboard, omarchy/squeekboard/plugin): enabling needs the running shell.
 # Wait for it; if it never comes, stop here without the mark: the next session tries again (a shell that failed to

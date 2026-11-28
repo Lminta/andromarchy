@@ -1,0 +1,115 @@
+# Galaxy Tab S10 FE port
+
+The test device is an SM-X520 (Exynos 1580, firmware identifier `s5e8855`) running Android 16 on ARM64 with 4 KiB pages and SELinux enforcing. ADB reported secondary user 10 as active. Test installs, launches, and app files are scoped to user 10. The app must resolve private data and sockets from its Android context, including on secondary users where `/data/data` is unsuitable as a configured path.
+
+## Device and graphics findings
+
+- SurfaceFlinger reports Samsung ANGLE, OpenGL ES 3.2, and Xclipse 540 on Vulkan 1.3.279. This is a system process result. Validate EGL extensions and rendering separately in the APK.
+- The Android Vulkan loader exposes `VK_KHR_android_surface`. The Vulkan device exposes `VK_ANDROID_external_memory_android_hardware_buffer`, `VK_KHR_external_memory_fd`, `VK_KHR_external_semaphore_fd`, `VK_EXT_external_memory_dma_buf`, `VK_EXT_image_drm_format_modifier`, and `VK_EXT_physical_device_drm`. These capabilities still need allocation, rendering and synchronization tests in the app.
+- `renderD128` belongs to Samsung `sgpu`. `renderD129` belongs to `exynos-drm`. Both carry the `gpu_device` SELinux label. Node presence does not establish app access or a compatible Mesa kernel interface. The tablet has DMA heaps and no KGSL or Mali node.
+
+## On-device probes
+
+- The v1.0.1 release rootfs passed its published SHA-256 check, then was extracted into the app's private files for user 10. `liblotfixrun.so` under `run-as` executed ARM64 Arch programs with UID 1010365. Git 2.56.0 initialized, wrote and committed to a temporary guest repository. The stock Mesa fork reported llvmpipe with `MESA_LOADER_DRIVER_OVERRIDE=swrast` and `LIBGL_KOPPER_DISABLE=1`.
+- [The Bionic EGL probe](../probes/android-egl.c) ran under the same app UID (SELinux `runas_app`). It opened both render nodes and received permission denied on the system DMA heap. Its GLES 3.2 context used Samsung ANGLE, reported `EGL_ANDROID_get_native_client_buffer`, `EGL_ANDROID_image_native_buffer` and `EGL_ANDROID_native_fence_sync`, and produced the expected RGBA bytes by clearing an AHardwareBuffer-backed framebuffer. This verifies the Android-side host path for a graphics bridge. A fence-based cross-process test and guest acceleration are separate milestones.
+
+Compile the probe with the NDK's `aarch64-linux-android30-clang` and link `-lEGL -lGLESv3 -landroid -llog`. Run the binary from the private files of the debuggable APK using `run-as andro.marchy --user 10`. Read the `AndromarchyGpuProbe` logcat tag for results.
+
+## Qualcomm dependencies
+
+The native launcher and legacy Termux scripts force KGSL, Freedreno or Zink over Turnip. The APK's display consumer uses private Android window functions and extracts the first gralloc FD as linear RGBA with no offset. Aquamarine imports those FDs, and Hyprland forces DMA-BUF support and synthetic DRM feedback. XWayland has KGSL glamor/DRI3 patches. Mesa is built from the pinned Android-container fork with Freedreno, Zink, VirGL and llvmpipe. Chromium has a KGSL render-node override and ioctl shim. Flatpak injects a KGSL Mesa and Turnip ICD. MediaCodec's termux-va bridge receives a KGSL allocator selection. Package protection and the session self-test reflect those choices.
+
+## Implementation and verification order
+
+1. Build a debuggable APK and use the published v1.0.1 rootfs to verify the existing fakechroot loader on user 10 independently of display. Check UID, files, executable children, Git and the JavaScript runtime. Inspect Android logs for process kills under the stock policy.
+2. Select the software backend when the app cannot open KGSL. Keep Freedreno and the existing Turnip/Zink option for KGSL. Make the APK and guest agree on the output type. Keep the display daemon and its existing input, audio, clipboard, resize and pacing channels.
+3. Present software frames through sealed memfd buffers and public NativeWindow APIs. Use Mesa llvmpipe with surfaceless EGL, a regular framebuffer and CPU readback. Advertise Wayland shared-memory client buffers and use XWayland without glamor. Keep the APK and software-capable rootfs paired.
+4. Boot the rebuilt userspace on the tablet. Verify a desktop frame, terminal launch, keyboard, pointer, touch, clipboard, rotation and reconnect, then run Git and a coding-agent CLI. Check for process deaths and repeat a cold launch. Verify the APK remains absent for user 0.
+5. Probe public Android EGL/GLES and AHardwareBuffer in the app context. Try a minimal VirGL renderer over Android EGL with guest Mesa virpipe. Keep accelerated application rendering and compositor presentation as separate milestones. Investigate Zink only after proving a usable Vulkan ICD across the glibc/Bionic boundary, including memory sharing and fences. Keep llvmpipe selectable even if acceleration works.
+
+## Reference implementations
+
+- [android-glibc-samsung-exynos](https://github.com/mshzhb/android-glibc-samsung-exynos) documents a Mobox/Termux:X11 deployment and distributes a backup via an external download. The public repository has no visible license or driver source and documents global process-policy changes. Treat it as evidence of a different X11/DRI3 setup.
+- [Mali-gpu-bridge](https://github.com/andrewkozzz-cloud/Mali-gpu-bridge) is an MIT-licensed recipe for virglrenderer over Android GLES/ANGLE with a socket to Mesa virpipe in proot. Its reported test uses Mali-G57 on Unisoc, Termux:X11 and XFCE. The service topology is relevant. Its fence behavior and Wayland compatibility need separate tests.
+- [mesa-unified-drivers](https://github.com/JimVulkan/mesa-unified-drivers) is an MIT-licensed Mesa fork with Android ARM64 RADV and RadeonSI ports for Xclipse 920 and 530. Its documentation excludes other Xclipse models. The NDK-built Android drivers and their Samsung kernel interface would both need verification for Xclipse 540 and a glibc consumer.
+- [android-on-linux](https://github.com/Meapri/android-on-linux) is MIT-licensed and provides a native ARM64 glibc runtime and in-app Wayland compositor. Its documented legacy GPU path uses a GLES command ring and AHardwareBuffer, with GPU evidence on Mali-G615. Use the public-API boundary as a reference while retaining Andromarchy's fakechroot and Hyprland.
+
+
+## Software desktop milestone
+
+The patched APK and rootfs booted Hyprland and Quickshell on the physical tablet in Android user 0. The tablet displayed the Omarchy desktop at 2304×1440 using llvmpipe. The software consumer keeps one shared frame buffer and waits for readback before posting it through a public Android NativeWindow. One UI reports callbacks at the current surface size after format changes. The APK specifies RGBA on the holder and preserves the consumer on redundant software callbacks.
+
+Users with working KGSL keep the existing display transport by default. The Android app's connection settings have a software override that takes effect when the app process restarts. A working software session requires a matching guest build with the patched Hyprland and Aquamarine. Build the guest components with `build/build-hyprland.sh`, include them in the archive with `build/build-rootfs.sh`, and build the APK from this checkout. The installer accepts a local archive named `lotfix-rootfs.tar.gz` in the app's private files or app-specific external directory. The upstream v1.0.1 archive alone has the old compositor.
+
+The APK includes the guest updater and command compatibility fixes. It applies them when it first starts each guest and when the bundled files change. User settings remain in the guest. To embed rebuilt graphics files as well, pass `-PandromarchyGuestGraphics=/path/to/staged-rootfs` to Gradle. This directory must contain `usr/bin/Hyprland`, `usr/bin/hyprctl`, and `usr/lib/libaquamarine.so.0.15.1` from the matching guest build. For online setup, use `-PandromarchyRootfsUrl=https://…/lotfix-rootfs.tar.gz` to point the APK at the paired archive. Use `ANDROMARCHY_SIGNING` with the release signing configuration when building an APK for distribution.
+
+The fakechroot launcher and EGL probe initially ran under user 10. After USB transport instability during user switches, the first desktop and input tests ran under user 0 at the owner's request. The 1.0.2 in-place APK upgrade was later verified under user 10, including the bundled file checksums, the visible 1440×900 desktop, llvmpipe, Git, and `omarchy update --check`.
+
+### Official Omarchy 4.5.0 ISO experiment
+
+The official `omarchy-4.5.0-aarch64.iso` booted as an Andromarchy guest on Android user 10. Its `arch/aarch64/omarchy-root.img.zst` contains a Btrfs image. Btrfs-progs 7.3 restored subvolume 256 without mounting it. The test started from that installed package database, including `omarchy 4.5.0-3` and `omarchy-settings 4.5.0-3`.
+
+The test used a separate `andro.marchy.iso` debug APK. The guest used its own glibc with Andromarchy's syscall patch, the fakechroot runtime, the patched compositor, and Andromarchy's startup helpers and desktop configuration overrides. It kept the ISO's Mesa and Quickshell. The Android copy omitted the Linux boot files, kernel modules, and firmware. The optional settings notification was turned off in the test app after permission prompts interrupted display delivery.
+
+Foot accepted keyboard input, touch changed workspaces, and Git created a local commit. At 1152×720 the ISO guest presented 49.9 FPS in a single Wayland benchmark, compared with 48.4 FPS for the existing guest in the same workload. The package update preview passed after holding the patched Hyprland and Aquamarine packages. The preview proposed 260 packages. A full update on the ISO-based guest is still unverified.
+
+
+## Wi-Fi ADB verification
+
+On Android user 0, a touchscreen tap switched Omarchy workspaces, and Android key events typed into Foot created a file in Arch. A temporary Android `uinput` mouse sent relative movement through the standard input pipeline and moved the Hyprland cursor. XWayland GLX initialized with llvmpipe on `:0`. The ARM64 Codex CLI ran and reported version 0.172.0. The static executable needed app-private host paths for `HOME` and `TMPDIR` to create its helper aliases. An authenticated coding session remains untested.
+
+## Optional VirGL for Linux applications
+
+`build/prepare-virgl-android.sh` fetches and verifies the pinned ARM64 Bionic Termux package. Use the printed `-PandromarchyVirglBundle=…` option when building the APK. The bundle includes upstream license notices and links to the source recipe. On devices using shared-memory presentation, the app starts the packaged server in its own sandbox with a private Unix socket. The **Force software rendering** setting disables the server on restart.
+
+In the guest, run `andromarchy-virgl PROGRAM [ARGS...]` to opt in. The desktop compositor continues to use llvmpipe. Use the regular application launcher for software rendering.
+
+On the Tab S10 FE the guest reported `virgl (ANGLE ((Samsung Xclipse 540) on Vulkan 1.3.279))` and OpenGL ES 3.1. A glibc GLES program cleared an EGL pbuffer to magenta and read back RGBA 255, 0, 255, 255. A separate SDL Wayland client displayed the same color and completed 180 buffer swaps against the packaged server. Guest Vulkan and hardware-accelerated Hyprland remain unverified.
+
+## Desktop frame rate
+
+Measured on the physical Tab S10 FE under Android user 0 with the same animated 960×540 SDL Wayland client. The client requested swap interval 1. Its first three seconds were warm-up. Over the next eight seconds, ADB sampled the SurfaceFlinger latency history for the Andromarchy SurfaceView. The table counts unique Android presentation timestamps within that interval.
+
+| Compositor build | Output resolution | App renderer | Presented FPS | 95th-percentile frame interval |
+| --- | --- | --- | ---: | ---: |
+| Full repaint on every frame | 2304×1440 | llvmpipe | 11.5 | 88.6 ms |
+| Full repaint on every frame | 2304×1440 | VirGL | 11.4 | 88.7 ms |
+| Damage tracking with retained buffer | 2304×1440 | llvmpipe | 19.1–20.0 | 55.4–55.5 ms |
+| Damage tracking with retained buffer | 2304×1440 | VirGL | 21.9 | 55.4 ms |
+| Damage tracking with retained buffer | 1440×900 | llvmpipe | 30.4–39.8 | 33.3–33.5 ms |
+| Damage tracking with retained buffer | 1440×900 | VirGL | 29.1–37.0 | 33.2–44.3 ms |
+
+These earlier measurements include an experimental retained-buffer path. On user 10 it caused missing Foot windows and partially drawn borders, so Andromarchy 1.0.3 restored full repaints of the software output. In the same 960×540 workload, user 10 measured 23.9 FPS on 1.0.2 at 1440×900. The corrected build measured 19.9 FPS shortly after startup and 34.0 FPS on a repeat at 1440×900. At 1152×720 it measured 48.4 FPS with a 22.3 ms 95th-percentile frame interval. Both test terminals rendered visibly with full borders after the packaged fix.
+
+In **Settings → Display → Display Resolution**, **Screen × 0.5** selects 1152×720 on the Tab S10 FE. **Screen × 0.625 (Performance)** selects 1440×900 for greater sharpness.
+
+The [Wayland FPS probe](../probes/wayland-fps.c) prints client swaps per second and the monotonic start and end nanoseconds used to filter `dumpsys SurfaceFlinger --latency`. Use the second timestamp column for actual presents. Client swaps can outnumber Android presents. Fullscreen games and different window sizes can produce different results.
+
+Experimental partial GL readback had little effect at native resolution. Starting Hyprland through VirGL reached 23.9 FPS with the llvmpipe test client, with a 110.7 ms 95th-percentile frame interval. The experiment was reverted because the frame pacing was less consistent. Hyprland still transfers frames through shared memory, and the Android consumer copies each full frame into its NativeWindow. A useful follow-up is to measure copying only changed regions into the Android surface or prototype a GPU compositor that presents Android hardware buffers directly.
+
+
+A temporary timing build at 2304×1440 measured about 42–45 ms in Hyprland's draw and compositing calls and about 5 ms in GL readback after warm-up. Android spent about 3–4 ms locking, copying and posting each frame. Overlapping the Android post with the next draw produced no gain. Limiting llvmpipe to two, four or six workers also provided no improvement over Mesa's default for this workload. A prototype bypassing Hyprland's intermediate framebuffer improved one llvmpipe sample. The version that retained the necessary color-management checks did not repeat that gain.
+
+## Official ISO installer
+
+A fresh software-rendered guest can bootstrap from the official Omarchy ARM64 ISO. The app resolves the latest stable Omarchy release, fetches the published SHA-256, and checks the entire file before restoring it. It uses native libarchive and Btrfs tools inside its Android UID. Setup prepares a new Linux home, password hash, Git identity, timezone and keyboard layouts before activating the guest. [Omarchy ISO build and release layout](https://github.com/omacom/omarchy-iso)
+
+Build the installer bundle from a guest tree produced with the existing rootfs builder and a tree containing the patched Hyprland, hyprctl and Aquamarine builds.
+
+```sh
+build/prepare-iso-installer.sh /path/to/guest-rootfs /path/to/patched-graphics "$PWD/out/iso-bundle"
+cd apk
+./gradlew assembleDebug \
+  -PandromarchyIsoBundle="$PWD/../out/iso-bundle" \
+  -PandromarchyGuestGraphics=/path/to/patched-graphics
+```
+
+Add `-PandromarchyIsolatedInstall` for a debug APK with package ID `andro.marchy.setup`. Existing Snapdragon installations and builds without an ISO bundle keep using the prebuilt Andromarchy guest. The ISO bundle validates the upstream compositor package versions before applying the Android builds. If Omarchy ships an ISO with a new compositor ABI, rebuild the patch payload and update `build/iso/guest-abi` before testing it.
+
+The cache stays in the app's private files and survives app updates. **Settings → Omarchy ISO** shows its size and offers a release check and cache deletion. Android removes private files when the app is uninstalled or its storage is cleared.
+
+After bootstrap, `omarchy update` uses the ISO's stable Omarchy and Arch Linux ARM repository templates. The app holds the patched compositor and its ABI dependencies. Package hooks and session startup restore the compatibility scripts and patched glibc. The guest uses the Android app UID, and `sudo` uses fakeroot. The setup password belongs to the guest account.
+
+The extraction bundle uses pinned Alpine ARM64 packages. The package list and hashes are in [alpine-arm64.sha256](../build/iso/alpine-arm64.sha256). [Alpine package recipes and source references](https://gitlab.alpinelinux.org/alpine/aports)
+
+On Android user 10 of the Tab S10 FE, the APK downloaded and verified the official 4.5.0 ISO. The transfer resumed after both an app restart and an APK upgrade. A retry reused the completed ISO, and the guest booted Hyprland with the selected account, timezone and Git identity. Omarchy's updater completed an 18-package upgrade. Reinstalling the signed Omarchy package triggered the repair hook and preserved the user's configuration. The ISO settings were also tested with a disposable cache entry.
