@@ -7,10 +7,15 @@ plugins {
 
 def guestFixesAssets = layout.buildDirectory.dir("generated/guest-fixes-assets")
 def guestGraphics = providers.gradleProperty("andromarchyGuestGraphics").orNull
+def virglBundle = providers.gradleProperty("andromarchyVirglBundle").orNull
+def virglDesktop = providers.gradleProperty("andromarchyVirglDesktop").map { it.toBoolean() }.getOrElse(false)
 def isoBundle = providers.gradleProperty("andromarchyIsoBundle").orNull
 def isolatedInstall = providers.gradleProperty("andromarchyIsolatedInstall").isPresent()
 if (isoBundle && !guestGraphics)
     throw new GradleException("The ISO installer requires andromarchyGuestGraphics for compositor repairs")
+if (virglDesktop && (!guestGraphics || !virglBundle ||
+        !new File(project.file(virglBundle), "desktop-frame-export").isFile()))
+    throw new GradleException("The VirGL desktop requires the frame-export bundle and a matching patched guest graphics overlay")
 def rootfsUrl = providers.gradleProperty("andromarchyRootfsUrl")
         .getOrElse("https://github.com/lotfibennour/andromarchy/releases/latest/download/lotfix-rootfs.tar.gz")
 
@@ -31,11 +36,12 @@ android {
         // Gradle warning; Android installs and runs such apps.
         minSdk = 30
         targetSdk = 28
-        versionCode = 8
-        versionName = "1.1.3"
+        versionCode = 9
+        versionName = "1.1.4"
         manifestPlaceholders = [appLabel: isolatedInstall ? "Andromarchy Setup Test" : "Andromarchy"]
         buildConfigField "String", "ROOTFS_URL", groovy.json.JsonOutput.toJson(rootfsUrl)
         buildConfigField "boolean", "ISO_INSTALLER", isoBundle ? "true" : "false"
+        buildConfigField "boolean", "VIRGL_DESKTOP", virglDesktop ? "true" : "false"
         // The imported code also has a "compatible" transport (Binder bridge from a separate Termux); here the
         // daemon runs in this app, so the display connects to its socket directly.
         buildConfigField "boolean", "COMPATIBLE", "false"
@@ -48,6 +54,7 @@ android {
             cmake {
                 // The Andromarchy native code uses memfd_create, declared by bionic from API 30 (Android 11).
                 arguments "-DANDROID_STL=none", "-DANDROID_PLATFORM=android-30"
+                if (virglDesktop) arguments "-DANDROMARCHY_VIRGL_DESKTOP=ON"
             }
         }
     }
@@ -74,7 +81,6 @@ android {
         }
     }
 
-    def virglBundle = providers.gradleProperty("andromarchyVirglBundle").orNull
     if (virglBundle) {
         def bundle = file(virglBundle)
         for (def name in ["libvirglserver.so", "libvirglrenderer.so", "libepoxy.so"]) {
@@ -92,8 +98,8 @@ android {
         }
     }
 
-    // The release key stays out of the repo: ANDROMARCHY_SIGNING names a properties file (storePath, storePassword,
-    // keyAlias, keyPassword). Without it, Android's default debug key. Debug builds use it too, to update in place.
+    // ANDROMARCHY_SIGNING names a properties file (storePath, storePassword, keyAlias, keyPassword).
+    // With no configuration, release builds are unsigned and debug builds use Android's default debug key.
     def signingFile = System.getenv("ANDROMARCHY_SIGNING")
     if (signingFile) {
         def sp = new Properties()
@@ -116,6 +122,11 @@ android {
         debug {
             if (signingFile) signingConfig = signingConfigs.andromarchy
             if (isolatedInstall) applicationIdSuffix ".setup"
+            externalNativeBuild {
+                cmake {
+                    arguments "-DANDROMARCHY_SURFACE_PROBE=ON"
+                }
+            }
         }
     }
 
@@ -142,6 +153,7 @@ def guestFixes = [
     "../native/systemd-run-shim.sh": "usr/local/bin/systemd-run",
     "../native/bwrap-flatpak.py": "usr/local/bin/bwrap",
     "../native/andromarchy-selftest.sh": "usr/local/bin/andromarchy-selftest",
+    "../native/andromarchy-virgl.sh": "usr/local/bin/andromarchy-virgl",
     "../omarchy/omarchy-android-patches.sh": "usr/local/bin/omarchy-android-patches",
 ]
 if (isoBundle) {

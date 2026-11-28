@@ -1,6 +1,7 @@
 package andro.marchy;
 
 import android.view.Surface;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * JNI transport surface for the display consumer. All methods bind by name to
@@ -14,7 +15,8 @@ public final class Native {
     private Native() {}
 
     public static native void nativeConfigure(String socketPath, boolean useRoot,
-                                              String helperPath, String bridgePath, boolean software);
+                                              String helperPath, String bridgePath, boolean software,
+                                              String gpuReadyPath);
     public static native void nativeSetCompatibleMode(boolean enabled);
     public static native void nativeSetCompatibleFd(int fd);
 
@@ -23,6 +25,11 @@ public final class Native {
     // nativeClipListening / nativeClipboardSync). It is stored as the global ref
     // used by the event thread's clipboard callbacks.
     public static native void nativeStart(Surface surface, Object callbackTarget);
+    /** Debug APK only. Implemented by andromarchy_gpu_probe. */
+    static native int nativeListenForGpuFrame(Surface surface, String socketPath);
+    /** The caller sets stop when the Surface is destroyed. */
+    static native int nativeListenForGpuStream(Surface surface, String socketPath, String flagPath,
+                                               String failedPath, String readyPath, AtomicBoolean stop);
     public static native void nativeStop();
     public static native void nativeSetCustomResolution(int width, int height);
     public static native void nativeSendTouch(int action, float x, float y, int pointerId);

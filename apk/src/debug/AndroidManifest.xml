@@ -1,0 +1,9 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity
+            android:name=".GpuSurfaceProbeActivity"
+            android:exported="true"
+            android:taskAffinity="${applicationId}.gpuProbe"
+            android:permission="android.permission.DUMP" />
+    </application>
+</manifest>

@@ -1,0 +1,21 @@
+diff --git i/src/render/OpenGL.cpp w/src/render/OpenGL.cpp
+index baee1ad..ae27d29 100644
+--- i/src/render/OpenGL.cpp
++++ w/src/render/OpenGL.cpp
+@@ -835,6 +835,16 @@ void CHyprOpenGLImpl::end() {
+         g_pHyprRenderer->popMonitorTransformEnabled();
+     }
+ 
++    // Tag the current VirGL color target before unused framebuffers are bound.
++    if (getenv("ANDROMARCHY_VIRGL_FRAME_MARKER") &&
++        g_pHyprRenderer->m_renderMode == RENDER_MODE_NORMAL) {
++        static const auto insertMarker =
++            reinterpret_cast<PFNGLDEBUGMESSAGEINSERTKHRPROC>(eglGetProcAddress("glDebugMessageInsertKHR"));
++        if (insertMarker)
++            insertMarker(GL_DEBUG_SOURCE_APPLICATION_KHR, GL_DEBUG_TYPE_MARKER_KHR, 0,
++                         GL_DEBUG_SEVERITY_NOTIFICATION_KHR, -1, "ANDROMARCHY_PRESENT_V1");
++    }
++
+     // reset our data
+     g_pHyprRenderer->m_renderData.mouseZoomFactor   = 1.f;
+     g_pHyprRenderer->m_renderData.mouseZoomUseMouse = true;

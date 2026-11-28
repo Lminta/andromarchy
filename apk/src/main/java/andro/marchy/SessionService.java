@@ -10,6 +10,7 @@ import android.content.BroadcastReceiver;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.os.BatteryManager;
+import android.os.Build;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -24,6 +25,7 @@ import android.system.OsConstants;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -64,6 +66,8 @@ public class SessionService extends Service {
     }
 
     static final String FORCE_SOFTWARE = "force_software_rendering";
+    static final String GPU_STREAM_READY = "gpu-stream.ready";
+    static final String GPU_STREAM_FAILED = "gpu-stream.failed";
     private static Boolean softwareRendering;
     private static boolean forceSoftware;
 
@@ -73,9 +77,15 @@ public class SessionService extends Service {
             forceSoftware = ctx.getSharedPreferences("andromarchy_settings", MODE_PRIVATE)
                     .getBoolean(FORCE_SOFTWARE, false);
             softwareRendering = !BuildConfig.COMPATIBLE && (forceSoftware || !canOpenKgsl());
-            Log.i(TAG, "Display backend: " + (softwareRendering ? "software" : "KGSL"));
+            Log.i(TAG, "Display transport: " + (softwareRendering ? "shared memory" : "KGSL"));
         }
         return softwareRendering;
+    }
+
+    static boolean automaticVirglDesktop(Context ctx) {
+        return BuildConfig.VIRGL_DESKTOP && Build.VERSION.SDK_INT >= 36
+                && softwareRendering(ctx) && !forceSoftware
+                && new File(ctx.getApplicationInfo().nativeLibraryDir, "libvirglserver.so").canExecute();
     }
 
     private static boolean canOpenKgsl() {
@@ -95,6 +105,11 @@ public class SessionService extends Service {
     }
 
     public static void start(Context ctx) {
+        if (!started) {
+            File run = runDir(ctx);
+            new File(run, GPU_STREAM_READY).delete();
+            new File(run, GPU_STREAM_FAILED).delete();
+        }
         ctx.startForegroundService(new Intent(ctx, SessionService.class));
     }
 
@@ -235,12 +250,30 @@ public class SessionService extends Service {
         File virgl = new File(libDir, "libvirglserver.so");
         File virglSocket = new File(run, "virgl-test.sock");
         virglSocket.delete();
+        boolean exportDesktopFrame = false;
         if (softwareRendering(this) && !forceSoftware && virgl.canExecute()) {
+            Map<String, String> virglEnvironment = new HashMap<>();
+            virglEnvironment.put("LD_LIBRARY_PATH", libDir);
+            boolean requested = automaticVirglDesktop(this)
+                    || (BuildConfig.DEBUG && new File(run, "debug-virgl-frames").isFile());
+            if (requested) {
+                virglEnvironment.put("ANDROMARCHY_VIRGL_FRAME_MARKER", "1");
+                virglEnvironment.put("ANDROMARCHY_VIRGL_FRAME_SOCKET",
+                        new File(getFilesDir(), "gpu-frame-probe.sock").getPath());
+            }
             try {
                 spawn("virgl", List.of(virgl.getPath(), "--multi-clients", "--socket-path", virglSocket.getPath()),
-                        Map.of("LD_LIBRARY_PATH", libDir));
+                        virglEnvironment);
+                exportDesktopFrame = requested;
             } catch (IOException e) {
                 Log.w(TAG, "Could not start the optional VirGL server", e);
+                if (requested) {
+                    try {
+                        new File(run, GPU_STREAM_FAILED).createNewFile();
+                    } catch (IOException failure) {
+                        Log.w(TAG, "Could not mark the GPU stream unavailable", failure);
+                    }
+                }
             }
         }
 
@@ -290,7 +323,19 @@ public class SessionService extends Service {
         Map<String, String> env = archEnv(run, sock);
         env.put("EGL_PLATFORM", "surfaceless");
         env.put("OMARCHY_PATH", "/usr/share/omarchy");
-        spawn("hyprland", List.of(launcher, "-c", "export PATH=/usr/share/omarchy/bin:$PATH; exec /usr/bin/Hyprland"), env);
+        String compositor = "export PATH=/usr/share/omarchy/bin:$PATH; exec /usr/bin/Hyprland";
+        if (exportDesktopFrame) {
+            if (automaticVirglDesktop(this) || new File(run, "debug-virgl-direct").isFile()) {
+                env.put("ANDROMARCHY_VIRGL_READY_FILE", new File(run, GPU_STREAM_READY).getPath());
+            }
+            compositor = "export PATH=/usr/share/omarchy/bin:$PATH; "
+                    + "for i in $(seq 40); do [ -S \"$XDG_RUNTIME_DIR/virgl-test.sock\" ]"
+                    + " && break; sleep 0.05; done; "
+                    + "ANDROMARCHY_VIRGL_FRAME_MARKER=1 andromarchy-virgl /usr/bin/Hyprland; "
+                    + "touch \"$XDG_RUNTIME_DIR/" + GPU_STREAM_FAILED + "\"; "
+                    + "exec /usr/bin/Hyprland";
+        }
+        spawn("hyprland", List.of(launcher, "-c", compositor), env);
 
         // 5. desktop-ready (ends the splash, SplashScreen): Omarchy's shell runs, plus a second to draw the bar.
         spawn("desktop-ready", List.of(launcher, "-c", "for i in $(seq 600); do pgrep -x quickshell >/dev/null"
@@ -306,7 +351,7 @@ public class SessionService extends Service {
 
     /** Environment for programs of the rootfs; lotfix-run sets the rest (loader, fakechroot, GPU...). */
     private Map<String, String> archEnv(File run, File sock) {
-        Map<String, String> env = new java.util.HashMap<>(System.getenv());
+        Map<String, String> env = new HashMap<>(System.getenv());
         env.put("ARCH_ROOTFS", rootfs(this).getPath());
         env.put("ARCH_EXCLUDE_EXTRA", run.getPath()); // sockets: real paths, not rewritten into the rootfs
         env.put("XDG_RUNTIME_DIR", run.getPath());
