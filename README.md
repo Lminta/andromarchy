@@ -2,22 +2,23 @@
 > **AI-built project for personal use.** This experimental port was implemented entirely by AI and is provided as-is,
 > with no guarantees of reliability, device compatibility, or support.
 
-# Andromarchy for Galaxy Tab S10 FE
+# Andromarchy for ARM64 Android
 
 <p align="center">
   <img src="docs/images/andromarchy-logo.png" alt="Andromarchy’s green ouroboros woven into the Omarchy emblem" width="330"><br>
   <img src="docs/images/andromarchy-wordmark.png" alt="ANDROMARCHY" width="285">
 </p>
 
-**[Download the 1.1.4 APK (portable GPU preview)](https://github.com/Lminta/andromarchy_Xclipse/releases/download/v1.1.4/Andromarchy-1.1.4.apk)** ·
+**[Download the 1.1.4 ARM64 APK](https://github.com/Lminta/andromarchy_Xclipse/releases/download/v1.1.4/Andromarchy-1.1.4.apk)** ·
 [Release notes](https://github.com/Lminta/andromarchy_Xclipse/releases/tag/v1.1.4) ·
 [Getting started](#getting-started)
 
-Andromarchy runs **Omarchy**, an Arch Linux ARM desktop with the Hyprland Wayland compositor, inside an Android app.
-This fork targets the **Samsung Galaxy Tab S10 FE** with Exynos 1580 and Xclipse 540 and retains the original
-Qualcomm Adreno backend. It runs on stock One UI with Android’s app sandbox enabled. It requires no root access,
-bootloader unlock, custom kernel, or virtual machine. The desktop and package updates have been tested on the
-tablet in a secondary Android user. [Port notes and test results](docs/xclipse-port.md)
+Andromarchy runs **Omarchy**, an Arch Linux ARM desktop with the Hyprland Wayland compositor, inside an app
+for ARM64 Android devices. It runs in Android’s app sandbox and requires no root access, bootloader unlock,
+custom kernel, or virtual machine.
+
+**Verified on the Samsung Galaxy Tab S10 FE** with Exynos 1580 and Xclipse 540, running stock One UI in a
+secondary Android user. Compatibility with other devices is unverified for 1.1.4. [Port notes and test results](docs/xclipse-port.md)
 
 You can use a Linux terminal, Git, and other ARM64 Linux apps alongside Android. Andromarchy forwards touch,
 mouse, keyboard, and clipboard input to the desktop. A connected hardware keyboard suppresses the automatic
@@ -37,9 +38,8 @@ the Android notification.
 
 ## Portable graphics in 1.1.4
 
-The 1.1.4 release adds automatic VirGL acceleration for the Hyprland desktop on Android 16 and later. The
-Galaxy Tab S10 FE with Xclipse 540 is the tested target. Compatible Adreno devices keep the KGSL path, and a
-software display path remains available. Other GPUs still need device testing.
+The 1.1.4 release adds automatic VirGL acceleration for the Hyprland desktop on compatible devices running
+Android 16 or later. It retains the original Qualcomm Adreno KGSL backend and a software rendering path.
 
 Hyprland switches to direct Android GPU presentation after the first confirmed frame. If VirGL stops presenting
 while Hyprland continues drawing, the app resumes the shared-memory display path. To use software rendering from
