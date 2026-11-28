@@ -24,6 +24,7 @@ import android.system.OsConstants;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -235,10 +236,22 @@ public class SessionService extends Service {
         File virgl = new File(libDir, "libvirglserver.so");
         File virglSocket = new File(run, "virgl-test.sock");
         virglSocket.delete();
+        boolean exportDesktopFrame = false;
         if (softwareRendering(this) && !forceSoftware && virgl.canExecute()) {
+            Map<String, String> virglEnvironment = new HashMap<>();
+            virglEnvironment.put("LD_LIBRARY_PATH", libDir);
+            // ADB-only experiment. Software presentation runs alongside the export
+            // while the Android hardware buffer receiver is still a debug Activity.
+            boolean requested = BuildConfig.DEBUG && new File(run, "debug-virgl-frames").isFile();
+            if (requested) {
+                virglEnvironment.put("ANDROMARCHY_VIRGL_FRAME_MARKER", "1");
+                virglEnvironment.put("ANDROMARCHY_VIRGL_FRAME_SOCKET",
+                        new File(getFilesDir(), "gpu-frame-probe.sock").getPath());
+            }
             try {
                 spawn("virgl", List.of(virgl.getPath(), "--multi-clients", "--socket-path", virglSocket.getPath()),
-                        Map.of("LD_LIBRARY_PATH", libDir));
+                        virglEnvironment);
+                exportDesktopFrame = requested;
             } catch (IOException e) {
                 Log.w(TAG, "Could not start the optional VirGL server", e);
             }
@@ -290,7 +303,15 @@ public class SessionService extends Service {
         Map<String, String> env = archEnv(run, sock);
         env.put("EGL_PLATFORM", "surfaceless");
         env.put("OMARCHY_PATH", "/usr/share/omarchy");
-        spawn("hyprland", List.of(launcher, "-c", "export PATH=/usr/share/omarchy/bin:$PATH; exec /usr/bin/Hyprland"), env);
+        String compositor = "export PATH=/usr/share/omarchy/bin:$PATH; exec /usr/bin/Hyprland";
+        if (exportDesktopFrame) {
+            compositor = "export PATH=/usr/share/omarchy/bin:$PATH; "
+                    + "for i in $(seq 40); do [ -S \"$XDG_RUNTIME_DIR/virgl-test.sock\" ]"
+                    + " && break; sleep 0.05; done; "
+                    + "ANDROMARCHY_VIRGL_FRAME_MARKER=1 andromarchy-virgl /usr/bin/Hyprland; "
+                    + "exec /usr/bin/Hyprland";
+        }
+        spawn("hyprland", List.of(launcher, "-c", compositor), env);
 
         // 5. desktop-ready (ends the splash, SplashScreen): Omarchy's shell runs, plus a second to draw the bar.
         spawn("desktop-ready", List.of(launcher, "-c", "for i in $(seq 600); do pgrep -x quickshell >/dev/null"
@@ -306,7 +327,7 @@ public class SessionService extends Service {
 
     /** Environment for programs of the rootfs; lotfix-run sets the rest (loader, fakechroot, GPU...). */
     private Map<String, String> archEnv(File run, File sock) {
-        Map<String, String> env = new java.util.HashMap<>(System.getenv());
+        Map<String, String> env = new HashMap<>(System.getenv());
         env.put("ARCH_ROOTFS", rootfs(this).getPath());
         env.put("ARCH_EXCLUDE_EXTRA", run.getPath()); // sockets: real paths, not rewritten into the rootfs
         env.put("XDG_RUNTIME_DIR", run.getPath());
