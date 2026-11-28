@@ -45,6 +45,8 @@ Create `files/run/debug-virgl-capture` before opening the app to capture one GPU
 
 The compositor keeps VirGL scoped to its own rendering. Hyprland's normal app launcher restores llvmpipe for child processes, while `andromarchy-virgl` remains available for explicit per-app use. The Tab S10 FE produced a fresh Omarchy desktop-ready marker and a signalled 1440×900 present fence together after this change.
 
+Use `files/run/debug-virgl-stream` instead of the one-frame capture flag to test a continuous stream. The receiver keeps one SurfaceControl layer and waits for each present fence before submitting the next frame. The Tab S10 FE presented at least 180 frames while a Wayland animation was running. The exporter still allocates a fresh buffer for each frame and the shared-memory path still runs alongside it.
+
 ## Qualcomm dependencies
 
 The native launcher and legacy Termux scripts force KGSL, Freedreno or Zink over Turnip. The APK's display consumer uses private Android window functions and extracts the first gralloc FD as linear RGBA with no offset. Aquamarine imports those FDs, and Hyprland forces DMA-BUF support and synthetic DRM feedback. XWayland has KGSL glamor/DRI3 patches. Mesa is built from the pinned Android-container fork with Freedreno, Zink, VirGL and llvmpipe. Chromium has a KGSL render-node override and ioctl shim. Flatpak injects a KGSL Mesa and Turnip ICD. MediaCodec's termux-va bridge receives a KGSL allocator selection. Package protection and the session self-test reflect those choices.

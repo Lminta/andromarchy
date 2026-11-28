@@ -1040,8 +1040,19 @@ public class MainActivity extends Activity
         }
     }
 
+    private java.util.concurrent.atomic.AtomicBoolean gpuStreamStop;
+
     @Override
     public void surfaceCreated(SurfaceHolder holder) {
+        if (BuildConfig.DEBUG && new File(SessionService.runDir(this), "debug-virgl-stream").isFile()) {
+            System.loadLibrary("andromarchy_gpu_probe");
+            Surface surface = holder.getSurface();
+            String path = new File(getFilesDir(), "gpu-frame-probe.sock").getPath();
+            var stop = new java.util.concurrent.atomic.AtomicBoolean();
+            gpuStreamStop = stop;
+            new Thread(() -> Native.nativeListenForGpuStream(surface, path, stop), "gpu-desktop-stream").start();
+            return;
+        }
         if (BuildConfig.DEBUG && new File(SessionService.runDir(this), "debug-virgl-capture").delete()) {
             System.loadLibrary("andromarchy_gpu_probe");
             Surface surface = holder.getSurface();
@@ -1076,6 +1087,10 @@ public class MainActivity extends Activity
 
     @Override
     public void surfaceDestroyed(SurfaceHolder holder) {
+        if (gpuStreamStop != null) {
+            gpuStreamStop.set(true);
+            gpuStreamStop = null;
+        }
         surfaceReady = false;
         releaseAllMouseButtons();
         resetCapturedTouchpadGesture();

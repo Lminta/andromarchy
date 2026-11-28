@@ -1,6 +1,7 @@
 package andro.marchy;
 
 import android.view.Surface;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * JNI transport surface for the display consumer. All methods bind by name to
@@ -25,6 +26,8 @@ public final class Native {
     public static native void nativeStart(Surface surface, Object callbackTarget);
     /** Debug APK only. Implemented by andromarchy_gpu_probe. */
     static native int nativeListenForGpuFrame(Surface surface, String socketPath);
+    /** Debug APK only. The caller sets stop when the Surface is destroyed. */
+    static native int nativeListenForGpuStream(Surface surface, String socketPath, AtomicBoolean stop);
     public static native void nativeStop();
     public static native void nativeSetCustomResolution(int width, int height);
     public static native void nativeSendTouch(int action, float x, float y, int pointerId);

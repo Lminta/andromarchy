@@ -10,6 +10,7 @@
 #include <android/surface_control.h>
 #include <poll.h>
 #include <stdint.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -20,6 +21,8 @@
 #include <android/native_window_jni.h>
 #include <signal.h>
 #include <spawn.h>
+#include <sys/eventfd.h>
+#include <time.h>
 #include <sys/time.h>
 #endif
 
@@ -78,7 +81,7 @@ static int transfer_fence(int socket, int fence)
     return fence;
 }
 
-static int accept_frame(const char *path)
+static int open_frame_socket(const char *path)
 {
     struct sockaddr_un address = { .sun_family = AF_UNIX };
     if (strlen(path) >= sizeof(address.sun_path))
@@ -88,17 +91,35 @@ static int accept_frame(const char *path)
     if (listener < 0)
         return -1;
 
-    int connection = -1;
-    if (bind(listener, (struct sockaddr *)&address, sizeof(address)) == 0) {
-        if (listen(listener, 1) == 0) {
-            LOG("Waiting for a VirGL frame at %s", path);
-            struct pollfd fd = { .fd = listener, .events = POLLIN };
-            if (poll(&fd, 1, 15000) > 0)
-                connection = accept4(listener, NULL, NULL, SOCK_CLOEXEC);
-        }
-        unlink(path);
+    if (bind(listener, (struct sockaddr *)&address, sizeof(address)) != 0) {
+        close(listener);
+        return -1;
     }
+    if (listen(listener, 1) != 0) {
+        close(listener);
+        unlink(path);
+        return -1;
+    }
+    LOG("Waiting for a VirGL frame at %s", path);
+    return listener;
+}
+
+static int poll_frame(int listener, int timeout_ms)
+{
+    struct pollfd fd = { .fd = listener, .events = POLLIN };
+    if (poll(&fd, 1, timeout_ms) > 0)
+        return accept4(listener, NULL, NULL, SOCK_CLOEXEC);
+    return -1;
+}
+
+static int accept_frame(const char *path)
+{
+    int listener = open_frame_socket(path);
+    if (listener < 0)
+        return -1;
+    int connection = poll_frame(listener, 15000);
     close(listener);
+    unlink(path);
     return connection;
 }
 
@@ -166,7 +187,23 @@ static void on_presented(void *context, ASurfaceTransactionStats *stats)
     close(fence);
 }
 
-static int present_buffer(ANativeWindow *window, AHardwareBuffer *buffer, int fence)
+static void on_stream_presented(void *context, ASurfaceTransactionStats *stats)
+{
+    int completion = (int)(intptr_t)context;
+    int fence = ASurfaceTransactionStats_getPresentFenceFd(stats);
+    uint64_t result = fence >= 0 ? 1 : 2;
+    if (fence >= 0) {
+        struct pollfd fd = { .fd = fence, .events = POLLIN };
+        if (poll(&fd, 1, 250) <= 0 || !(fd.revents & POLLIN))
+            result = 2;
+        close(fence);
+    }
+    (void)write(completion, &result, sizeof(result));
+    close(completion);
+}
+
+static int present_buffer(ANativeWindow *window, ASurfaceControl *layer,
+                          AHardwareBuffer *buffer, int fence, int completion)
 {
     AHardwareBuffer_Desc desc;
     AHardwareBuffer_describe(buffer, &desc);
@@ -178,24 +215,21 @@ static int present_buffer(ANativeWindow *window, AHardwareBuffer *buffer, int fe
     if (destination.right <= 0 || destination.bottom <= 0)
         return -1;
 
-    ASurfaceControl *layer = ASurfaceControl_createFromWindow(window, "Andromarchy GPU probe");
-    if (!layer)
-        return -1;
     ASurfaceTransaction *transaction = ASurfaceTransaction_create();
-    int result = -1;
-    if (transaction) {
-        /* SurfaceFlinger waits on the acquire fence and owns the FD. */
-        ASurfaceTransaction_setBuffer(transaction, layer, buffer, fence);
-        ASurfaceTransaction_setGeometry(transaction, layer, &source, &destination, 0);
-        ASurfaceTransaction_setVisibility(transaction, layer, ASURFACE_TRANSACTION_VISIBILITY_SHOW);
+    if (!transaction)
+        return -1;
+
+    /* SurfaceFlinger waits on the acquire fence and owns the FD. */
+    ASurfaceTransaction_setBuffer(transaction, layer, buffer, fence);
+    ASurfaceTransaction_setGeometry(transaction, layer, &source, &destination, 0);
+    ASurfaceTransaction_setVisibility(transaction, layer, ASURFACE_TRANSACTION_VISIBILITY_SHOW);
+    if (completion >= 0)
+        ASurfaceTransaction_setOnComplete(transaction, (void *)(intptr_t)completion, on_stream_presented);
+    else
         ASurfaceTransaction_setOnComplete(transaction, NULL, on_presented);
-        ASurfaceTransaction_apply(transaction);
-        result = 0;
-        ASurfaceTransaction_delete(transaction);
-    }
-    /* The child layer belongs to the window's surface tree after submission. */
-    ASurfaceControl_release(layer);
-    return result;
+    ASurfaceTransaction_apply(transaction);
+    ASurfaceTransaction_delete(transaction);
+    return 0;
 }
 
 #else
@@ -458,7 +492,7 @@ static int run_probe(int socket, int receiver, int pattern)
 #endif
 
 #ifdef ANDROMARCHY_SURFACE_PROBE
-static int receive_and_present(int socket, ANativeWindow *window)
+static int receive_on_layer(int socket, ANativeWindow *window, ASurfaceControl *layer, int completion)
 {
     const struct timeval timeout = { .tv_sec = 5 };
     if (setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) != 0)
@@ -471,12 +505,82 @@ static int receive_and_present(int socket, ANativeWindow *window)
     int fence = transfer_fence(socket, -1);
     int result = -1;
     if (fence >= 0) {
-        result = present_buffer(window, buffer, fence);
+        result = present_buffer(window, layer, buffer, fence, completion);
         if (result != 0)
             close(fence);
     }
     AHardwareBuffer_release(buffer);
     return result;
+}
+
+static int receive_and_present(int socket, ANativeWindow *window)
+{
+    ASurfaceControl *layer = ASurfaceControl_createFromWindow(window, "Andromarchy GPU probe");
+    if (!layer)
+        return -1;
+    int result = receive_on_layer(socket, window, layer, -1);
+    ASurfaceControl_release(layer);
+    return result;
+}
+
+JNIEXPORT jint JNICALL Java_andro_marchy_Native_nativeListenForGpuStream(
+        JNIEnv *env, jclass clazz, jobject surface, jstring socket_path, jobject stop)
+{
+    (void)clazz;
+    jclass stop_class = (*env)->GetObjectClass(env, stop);
+    jmethodID is_stopped = (*env)->GetMethodID(env, stop_class, "get", "()Z");
+    if (!is_stopped)
+        return 1;
+    ANativeWindow *window = ANativeWindow_fromSurface(env, surface);
+    if (!window)
+        return 1;
+    const char *path = (*env)->GetStringUTFChars(env, socket_path, NULL);
+    ASurfaceControl *layer = path ? ASurfaceControl_createFromWindow(window, "Andromarchy VirGL stream") : NULL;
+    int listener = layer ? open_frame_socket(path) : -1;
+    unsigned presented = 0;
+    if (listener >= 0) {
+        while (!(*env)->CallBooleanMethod(env, stop, is_stopped)) {
+            int connection = poll_frame(listener, 200);
+            if (connection < 0)
+                continue;
+            int completed = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+            int callback_fd = completed >= 0 ? dup(completed) : -1;
+            bool submitted = callback_fd >= 0 && receive_on_layer(connection, window, layer, callback_fd) == 0;
+            close(connection);
+            if (!submitted && callback_fd >= 0)
+                close(callback_fd);
+
+            uint64_t status = 0;
+            if (submitted) {
+                struct pollfd fd = { .fd = completed, .events = POLLIN };
+                if (poll(&fd, 1, 500) > 0)
+                    (void)read(completed, &status, sizeof(status));
+            }
+            if (completed >= 0)
+                close(completed);
+            if (!submitted || status != 1)
+                break; /* Removing the child layer reveals the software path. */
+            ++presented;
+            if (presented == 1 || presented % 30 == 0)
+                LOG("VirGL stream presented %u frames", presented);
+        }
+        close(listener);
+        unlink(path);
+    }
+    if (layer) {
+        ASurfaceTransaction *detach = ASurfaceTransaction_create();
+        if (detach) {
+            ASurfaceTransaction_reparent(detach, layer, NULL);
+            ASurfaceTransaction_apply(detach);
+            ASurfaceTransaction_delete(detach);
+        }
+        ASurfaceControl_release(layer);
+    }
+    if (path)
+        (*env)->ReleaseStringUTFChars(env, socket_path, path);
+    ANativeWindow_release(window);
+    LOG("VirGL stream ended after %u presented frames", presented);
+    return presented ? 0 : 1;
 }
 
 JNIEXPORT jint JNICALL Java_andro_marchy_Native_nativeListenForGpuFrame(
