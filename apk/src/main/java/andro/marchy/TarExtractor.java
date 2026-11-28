@@ -25,6 +25,8 @@ final class TarExtractor {
     }
 
     static void extract(InputStream in, File dest, Progress progress) throws IOException {
+        dest = dest.getCanonicalFile();
+        java.nio.file.Path root = dest.toPath();
         byte[] header = new byte[512];
         byte[] buf = new byte[1 << 16];
         String longName = null, longLink = null;
@@ -68,7 +70,7 @@ final class TarExtractor {
             while (name.startsWith("./"))
                 name = name.substring(2);
             File f = new File(dest, name);
-            if (!f.getCanonicalPath().startsWith(dest.getCanonicalPath())) // "../" in a name: never outside dest
+            if (!f.getCanonicalFile().toPath().startsWith(root))
                 throw new IOException("unsafe path in archive: " + name);
             if (progress != null)
                 progress.onEntry(name);

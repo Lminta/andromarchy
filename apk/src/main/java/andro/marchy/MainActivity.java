@@ -690,6 +690,8 @@ public class MainActivity extends Activity
     @Override
     protected void onResume() {
         super.onResume();
+        if (redirected)
+            return;
         mPipTransitionPending = false;
 
         requestMediaAudioFocus();
@@ -708,11 +710,9 @@ public class MainActivity extends Activity
         // Show settings notification while in foreground, unless disabled in Settings.
         if (getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
                 .getBoolean(KEY_NOTIFICATION_ENABLED, true)) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-                    && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
-                            != PackageManager.PERMISSION_GRANTED) {
-                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1003);
-            } else {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
+                    || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                            == PackageManager.PERMISSION_GRANTED) {
                 showSettingsNotification();
             }
         } else {

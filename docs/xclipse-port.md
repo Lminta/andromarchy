@@ -89,3 +89,27 @@ Experimental partial GL readback had little effect at native resolution. Startin
 
 
 A temporary timing build at 2304×1440 measured about 42–45 ms in Hyprland's draw and compositing calls and about 5 ms in GL readback after warm-up. Android spent about 3–4 ms locking, copying and posting each frame. Overlapping the Android post with the next draw produced no gain. Limiting llvmpipe to two, four or six workers also provided no improvement over Mesa's default for this workload. A prototype bypassing Hyprland's intermediate framebuffer improved one llvmpipe sample. The version that retained the necessary color-management checks did not repeat that gain.
+
+## Official ISO installer
+
+A fresh software-rendered guest can bootstrap from the official Omarchy ARM64 ISO. The app resolves the latest stable Omarchy release, fetches the published SHA-256, and checks the entire file before restoring it. It uses native libarchive and Btrfs tools inside its Android UID. Setup prepares a new Linux home, password hash, Git identity, timezone and keyboard layouts before activating the guest. [Omarchy ISO build and release layout](https://github.com/omacom/omarchy-iso)
+
+Build the installer bundle from a guest tree produced with the existing rootfs builder and a tree containing the patched Hyprland, hyprctl and Aquamarine builds.
+
+```sh
+build/prepare-iso-installer.sh /path/to/guest-rootfs /path/to/patched-graphics "$PWD/out/iso-bundle"
+cd apk
+./gradlew assembleDebug \
+  -PandromarchyIsoBundle="$PWD/../out/iso-bundle" \
+  -PandromarchyGuestGraphics=/path/to/patched-graphics
+```
+
+Add `-PandromarchyIsolatedInstall` for a debug APK with package ID `andro.marchy.setup`. Existing Snapdragon installations and builds without an ISO bundle keep using the prebuilt Andromarchy guest. The ISO bundle validates the upstream compositor package versions before applying the Android builds. If Omarchy ships an ISO with a new compositor ABI, rebuild the patch payload and update `build/iso/guest-abi` before testing it.
+
+The cache stays in the app's private files and survives app updates. **Settings → Omarchy ISO** shows its size and offers a release check and cache deletion. Android removes private files when the app is uninstalled or its storage is cleared.
+
+After bootstrap, `omarchy update` uses the ISO's stable Omarchy and Arch Linux ARM repository templates. The app holds the patched compositor and its ABI dependencies. Package hooks and session startup restore the compatibility scripts and patched glibc. The guest uses the Android app UID, and `sudo` uses fakeroot. The setup password belongs to the guest account.
+
+The extraction bundle uses pinned Alpine ARM64 packages. The package list and hashes are in [alpine-arm64.sha256](../build/iso/alpine-arm64.sha256). [Alpine package recipes and source references](https://gitlab.alpinelinux.org/alpine/aports)
+
+On Android user 10 of the Tab S10 FE, the APK downloaded and verified the official 4.5.0 ISO. The transfer resumed after both an app restart and an APK upgrade. A retry reused the completed ISO, and the guest booted Hyprland with the selected account, timezone and Git identity. Omarchy's updater completed an 18-package upgrade. Reinstalling the signed Omarchy package triggered the repair hook and preserved the user's configuration. The ISO settings were also tested with a disposable cache entry.

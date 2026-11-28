@@ -171,6 +171,8 @@ public class SettingsActivity extends Activity {
             R.string.cat_display_subtitle, this::showDisplayPage);
         addCategoryRow(root, R.string.cat_general_title,
             R.string.cat_general_subtitle, this::showGeneralPage);
+        if (BuildConfig.ISO_INSTALLER || !IsoInstaller.installedRelease(this).isEmpty())
+            addCategoryRow(root, R.string.iso_settings_title, R.string.iso_settings_subtitle, this::showIsoSettings);
 
         // Build version, injected from git at build time (see app/build.gradle).
         TextView version = new TextView(this);
@@ -183,6 +185,59 @@ public class SettingsActivity extends Activity {
         root.addView(version);
 
         setContent(root);
+    }
+
+    private void showIsoSettings() {
+        String installed = IsoInstaller.installedRelease(this);
+        long cached = OmarchyIso.cachedBytes(this);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(R.string.iso_settings_title)
+                .setMessage((installed.isEmpty() ? "No ISO installation recorded" : "Installed from Omarchy " + installed)
+                        + "\nCached downloads " + OmarchyIso.size(cached)
+                        + "\n\nUpdate the installed guest through Omarchy.")
+                .setPositiveButton("Check latest ISO", (dialog, button) -> checkIsoVersion())
+                .setNegativeButton(android.R.string.cancel, null)
+                .setNeutralButton("Delete cache", (dialog, button) -> confirmIsoDeletion())
+                .show();
+    }
+
+    private void checkIsoVersion() {
+        String installed = IsoInstaller.installedImage(this);
+        Toast.makeText(this, "Checking the official Omarchy release", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            String message;
+            try {
+                OmarchyIso.Release release = OmarchyIso.latest();
+                if (installed.equals(release.version() + " " + release.sha256()))
+                    message = "The official ISO still matches your install image.";
+                else if (installed.startsWith(release.version() + " "))
+                    message = "Omarchy " + release.version() + " has a new ISO checksum.";
+                else
+                    message = "The latest official ISO is Omarchy " + release.version() + ".";
+            } catch (java.io.IOException e) {
+                message = e.getMessage();
+            }
+            String result = message;
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed())
+                    new android.app.AlertDialog.Builder(this).setTitle(R.string.iso_settings_title)
+                            .setMessage(result).setPositiveButton(android.R.string.ok, null).show();
+            });
+        }, "omarchy-release-check").start();
+    }
+
+    private void confirmIsoDeletion() {
+        new android.app.AlertDialog.Builder(this).setTitle("Delete cached ISO downloads?")
+                .setMessage("This frees the space used by complete and paused downloads.")
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton("Delete cache", (dialog, button) -> {
+                    try {
+                        OmarchyIso.clearCache(this);
+                        Toast.makeText(this, "ISO cache deleted", Toast.LENGTH_SHORT).show();
+                    } catch (java.io.IOException e) {
+                        Toast.makeText(this, e.getMessage(), Toast.LENGTH_LONG).show();
+                    }
+                }).show();
     }
 
     // A tappable "title / subtitle ›" row plus a hairline divider.

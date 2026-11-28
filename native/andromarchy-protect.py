@@ -19,12 +19,14 @@ import sys
 
 STORE = "/opt/lotfix/protect/store"
 MANIFEST = "/opt/lotfix/protect/manifest"
-PATHS = [
+KGSL_PATHS = [
     # Mesa for Adreno/KGSL (EGL, GLX, GBM, gallium, Turnip, VA bridge)
     "/usr/lib/libEGL_mesa.so.0.0.0", "/usr/lib/libGLX_mesa.so.0.0.0", "/usr/lib/libgbm.so.1.0.0",
     "/usr/lib/dri/libdril_dri.so", "/usr/lib/gbm/dri_gbm.so", "/usr/lib/libvulkan_freedreno.so",
     "/usr/lib/libgallium-26.3.0-devel.so", "/usr/lib/dri/termuxva_drv_video.so",
     "/usr/lib/libtva_drm_shim_wayland.so",
+]
+PATHS = [
     # Hyprland + aquamarine with our patches
     "/usr/bin/Hyprland", "/usr/bin/hyprctl", "/usr/bin/start-hyprland", "/usr/lib/libaquamarine.so.0.15.1",
     # fakechroot with our patch (thread-safe *at() paths)
@@ -57,6 +59,10 @@ def protected_paths():
     """PATHS, plus every path listed in /opt/lotfix/protect/*.list (one per line, '#' comments): our builds'
     install logs, e.g. Mesa's meson install-log.txt (73 files, 70 of them owned by the mesa packages)."""
     paths = list(PATHS)
+    # ISO guests use the official software Mesa package. Keep its libraries
+    # together during a package upgrade instead of restoring the old subset.
+    if not os.path.isfile("/opt/lotfix/omarchy-iso"):
+        paths.extend(KGSL_PATHS)
     d = os.path.dirname(MANIFEST)
     for name in sorted(os.listdir(d)) if os.path.isdir(d) else []:
         if name.endswith(".list"):

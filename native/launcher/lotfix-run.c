@@ -164,12 +164,25 @@ int main(int argc, char **argv)
     snprintf(libpath, sizeof libpath, "%s%s%s:%s", lx && *lx ? lx : "", lx && *lx ? ":" : "", G, libdirs);
     setenv("LD_LIBRARY_PATH", libpath, 1); // same libs for the first process (--library-path) and its children
 
-    setenv("PATH", "/root/.local/bin:/usr/local/bin:/usr/bin", 1);
-    setenv("HOME", "/root", 1);
-    // The app's account (first-boot.sh: "android", home /root); scripts expect USER (set -u installers). Not
-    // "root": apps warn about running as root (Zotero) or change their behaviour. sudo sets USER=root itself.
-    setenv("USER", "android", 1);
-    setenv("LOGNAME", "android", 1);
+    char account_path[PATH_SZ], username[64] = "android";
+    char guest_home[80] = "/root";
+    snprintf(account_path, sizeof account_path, "%s/account", L);
+    FILE *account = fopen(account_path, "r");
+    if (account) {
+        char name[64];
+        if (fgets(name, sizeof name, account)) {
+            name[strcspn(name, "\r\n")] = 0;
+            if (name[0] && strlen(name) == strspn(name, "abcdefghijklmnopqrstuvwxyz0123456789_-")) {
+                snprintf(username, sizeof username, "%s", name);
+                snprintf(guest_home, sizeof guest_home, "/home/%s", name);
+            }
+        }
+        fclose(account);
+    }
+    setf("PATH", "%s/.local/bin:/usr/local/bin:/usr/bin", guest_home);
+    setenv("HOME", guest_home, 1);
+    setenv("USER", username, 1);
+    setenv("LOGNAME", username, 1);
     setenv("SHELL", "/usr/bin/bash", 1); // Termux's own would leak in (terminals spawn $SHELL)
     setenv("TMPDIR", "/tmp", 1);
     unsetenv("PREFIX");
@@ -224,7 +237,7 @@ int main(int argc, char **argv)
 
     // A cwd outside the rootfs cannot be expressed inside it (getcwd fails): start in the fake $HOME.
     char home[PATH_SZ];
-    snprintf(home, sizeof home, "%s/root", R);
+    snprintf(home, sizeof home, "%s%s", R, guest_home);
     if (chdir(home) < 0)
         die("chdir %s: %s", home, strerror(errno));
 

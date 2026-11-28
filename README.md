@@ -16,8 +16,9 @@ Watch full Demo on Youtube: (https://youtu.be/V79Su8oHRUI)
 ## Requirements
 
 - ARM64 Android 11 or later.
-- About 15 GB of free space.
-- Wi-Fi for the first launch, which downloads the system (about 1.9 GB).
+- About 25 GiB of free space for a fresh official ISO install, including temporary extraction space. The legacy
+  Andromarchy archive installer needs about 15 GB.
+- Wi-Fi for the first launch. The official Omarchy 4.5.0 ARM64 ISO download is about 5.7 GiB.
 
 | Tested device | Graphics |
 | --- | --- |
@@ -28,9 +29,8 @@ The Tab S10 FE desktop, input, and VirGL were verified on the primary Android us
 
 ## Install
 
-1. Install `Andromarchy.apk`. For Adreno devices, use the [latest release](../../releases/latest). For the Tab S10 FE, use the APK and matching rootfs built from this port. The [device notes](docs/xclipse-port.md) explain how to build the pair and supply the rootfs to the installer.
-2. Open it. The first-launch screen asks for your name, email and keyboard layouts, then downloads and unpacks the
-   system.
+1. Install `Andromarchy.apk`. For the Tab S10 FE, build it with the [official ISO installer bundle](docs/xclipse-port.md#official-iso-installer). Adreno devices can continue using the [legacy Andromarchy installer](../../releases/latest).
+2. Open it. The official ISO setup asks for a Linux username and password, timezone, Git identity, and keyboard layouts. You can pause the download and resume it using the saved bytes.
 3. The desktop appears. Omarchy's menu opens with **Super + Space**.
 
 The [user guide](docs/user-guide.md) explains the touch gestures, the on-screen keyboard, the Android settings to
@@ -52,8 +52,7 @@ With VirGL bundled in the APK, launch a Linux application from a terminal with `
   backend uses llvmpipe and shared-memory frames and runs XWayland without glamor.
 - **Flatpak** without user namespaces: sandboxes are built as trees of links (`native/bwrap-flatpak.py`), with a
   document portal and `flatpak-spawn` stand-ins.
-- **Updates:** The Omarchy update menu runs the Arch guest's package updater. Pacman holds and hooks preserve the
-  patched graphics stack and fakechroot across updates.
+- **Updates:** ISO guests use Omarchy's signed package repositories, update command and migrations. Pacman holds and hooks preserve the patched graphics stack and restore Android compatibility after transactions. The Android app can check and clear its ISO cache from **Settings → Omarchy ISO**. The ISO is used for fresh installs.
 
 ## Known limits
 
@@ -69,7 +68,7 @@ With VirGL bundled in the APK, launch a Linux application from a terminal with `
 `build/build-inside.sh` (Mesa, XWayland, Hyprland, Squeekboard, fakechroot, Omarchy). The APK builds with Gradle in
 `apk/`. The patches to upstream projects are in `patches/`.
 
-The guest builder resolves the latest stable release from [`omacom/omarchy`](https://github.com/omacom/omarchy/releases/latest) before installing its desktop into the Arch ARM rootfs and applying the Android patches. It records the resolved ref and commit in `/etc/lotfix-omarchy-version`. Set `OMARCHY_REF` to an exact release tag to reproduce the Omarchy source checkout. The APK's first-launch downloader uses the paired Andromarchy rootfs archive configured with `andromarchyRootfsUrl`.
+The legacy guest builder resolves the latest stable release from [`omacom/omarchy`](https://github.com/omacom/omarchy/releases/latest) before installing its desktop into the Arch ARM rootfs and applying the Android patches. It records the resolved ref and commit in `/etc/lotfix-omarchy-version`. Set `OMARCHY_REF` to an exact release tag to reproduce the Omarchy source checkout. The legacy APK downloader uses the paired Andromarchy rootfs archive configured with `andromarchyRootfsUrl`.
 
 ## License and credits
 

@@ -1,6 +1,9 @@
 cmake_minimum_required(VERSION 3.18)
 project(andromarchy_consumer C)
 
+add_library(iso-owner SHARED ../../../native/iso-restore-owner.c)
+target_link_options(iso-owner PRIVATE -nostdlib "-Wl,-z,max-page-size=16384")
+
 set(ANDROMARCHY_CORE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/andromarchy_core)
 
 add_library(andromarchy_consumer SHARED

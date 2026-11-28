@@ -87,7 +87,9 @@ public class SessionService extends Service {
 
     /** True once the Arch rootfs (built by build/build-rootfs.sh) is in place. */
     public static boolean rootfsReady(Context ctx) {
-        return new File(rootfs(ctx), "opt/lotfix/arch-glibc/ld-linux-aarch64.so.1").exists();
+        File root = rootfs(ctx);
+        return new File(root, "opt/lotfix/arch-glibc/ld-linux-aarch64.so.1").exists()
+                || (!IsoInstaller.installedRelease(ctx).isEmpty() && new File(root, "usr/bin/bash").isFile());
     }
 
     public static void start(Context ctx) {
@@ -149,6 +151,8 @@ public class SessionService extends Service {
         String libDir = getApplicationInfo().nativeLibraryDir;
         String launcher = libDir + "/liblotfixrun.so";
 
+        if (!IsoInstaller.installedRelease(this).isEmpty())
+            IsoInstaller.ensureGlibc(rootfs(this).toPath());
         GuestFixes.apply(this, launcher, archEnv(run, sock), run);
 
         // 0. First boot of this rootfs on this device (once; the locale part on each start): see first-boot.sh.
@@ -159,7 +163,8 @@ public class SessionService extends Service {
             Process fb = pb.redirectErrorStream(true)
                     .redirectOutput(new File(run, "first-boot.log")).start();
             fb.getOutputStream().close();
-            fb.waitFor();
+            if (fb.waitFor() != 0)
+                throw new IOException("Guest setup failed. See " + new File(run, "first-boot.log"));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
@@ -247,7 +252,7 @@ public class SessionService extends Service {
         env.put("ARCH_ROOTFS", rootfs(this).getPath());
         env.put("ARCH_EXCLUDE_EXTRA", run.getPath()); // sockets: real paths, not rewritten into the rootfs
         env.put("XDG_RUNTIME_DIR", run.getPath());
-        env.put("TZ", java.util.TimeZone.getDefault().getID()); // glibc only knows /etc/localtime otherwise: UTC
+        env.put("TZ", IsoInstaller.timezone(this));
         env.put("LANG", androidLocale(this)); // Android's language (first-boot.sh compiles its locale)
         env.put("ANDROMARCHY_UID", String.valueOf(android.os.Process.myUid()));
         env.put("ANDROMARCHY_GID", String.valueOf(android.os.Process.myUid()));

@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="iso_settings_title">Omarchy ISO</string>
+    <string name="iso_settings_subtitle">Check the release and manage cached downloads</string>
     <string name="settings_short_label">Settings</string>
 
     <!-- Titles / section headers -->
