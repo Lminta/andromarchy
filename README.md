@@ -4,6 +4,15 @@
 
 # Andromarchy for Galaxy Tab S10 FE
 
+<p align="center">
+  <img src="docs/images/andromarchy-logo.png" alt="Andromarchy’s green ouroboros woven into the Omarchy emblem" width="330"><br>
+  <img src="docs/images/andromarchy-wordmark.png" alt="ANDROMARCHY" width="285">
+</p>
+
+**[Download the 1.1.2 APK](https://github.com/Lminta/andromarchy_Xclipse/releases/download/v1.1.2/Andromarchy-1.1.2.apk)** ·
+[Release notes](https://github.com/Lminta/andromarchy_Xclipse/releases/tag/v1.1.2) ·
+[Getting started](#getting-started)
+
 Andromarchy runs **Omarchy**, an Arch Linux ARM desktop with the Hyprland Wayland compositor, inside an Android app.
 This fork targets the **Samsung Galaxy Tab S10 FE** with Exynos 1580 and Xclipse 540 and retains the original
 Qualcomm Adreno backend. It runs on stock One UI with Android’s app sandbox enabled. It requires no root access,
@@ -17,10 +26,8 @@ the Android notification.
 
 ## Getting started
 
-**Latest release [Andromarchy 1.1.2](https://github.com/Lminta/andromarchy_Xclipse/releases/tag/v1.1.2)**
-
 1. Install the ARM64 APK and allow about **25 GiB** of free space for the Omarchy ISO download, extraction, and
-   installed system. [Download Andromarchy 1.1.2](https://github.com/Lminta/andromarchy_Xclipse/releases/download/v1.1.2/Andromarchy-1.1.2.apk)
+   installed system.
 2. On first launch, choose a Linux username and password, timezone, Git name and email, and keyboard layouts.
    The setup password is also the guest’s `sudo` password.
 3. Let Andromarchy download and verify the ISO. You can pause and resume the download. **Settings → Omarchy ISO**
