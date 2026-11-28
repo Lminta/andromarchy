@@ -7,25 +7,26 @@ O=${OMARCHY_PATH:-/usr/share/omarchy}
 # A clone made on Windows has CRLF line endings, which break every omarchy-* script.
 grep -rlIZ $'\r' "$O" | xargs -0 -r sed -i --follow-symlinks 's/\r$//' || true
 
+patch_command() {
+  local file line=$2
+  for file in "$O/bin/$1" "/usr/bin/$1"; do
+    if [ -f "$file" ] && ! grep -Fxq "$line" "$file"; then
+      sed -i --follow-symlinks "1a $line" "$file"
+    fi
+  done
+}
+
 # Older Andromarchy images use an Arch package update. ISO installs have
 # Omarchy's own signed repository and follow its package and migration flow.
 if [ -f /opt/lotfix/omarchy-iso ]; then
-  patch_update() {
-    local file line=$2
-    for file in "$O/bin/$1" "/usr/bin/$1"; do
-      if [ -f "$file" ] && ! grep -Fxq "$line" "$file"; then
-        sed -i --follow-symlinks "1a $line" "$file"
-      fi
-    done
-  }
-  patch_update omarchy-update 'if [[ ${ANDROMARCHY:-} == 1 && ${1:-} == --check ]]; then exec /usr/local/bin/andromarchy-update --check; fi'
-  patch_update omarchy-update-pacman 'if [[ ${ANDROMARCHY:-} == 1 ]]; then export SYSTEMD_OFFLINE=1; fi'
+  patch_command omarchy-update 'if [[ ${ANDROMARCHY:-} == 1 && ${1:-} == --check ]]; then exec /usr/local/bin/andromarchy-update --check; fi'
+  patch_command omarchy-update-pacman 'if [[ ${ANDROMARCHY:-} == 1 ]]; then export SYSTEMD_OFFLINE=1; fi'
   # Android's SessionService holds a wake lock, and the guest has no PC
   # boot chain or Btrfs snapshots after it is restored to Android storage.
-  patch_update omarchy-update-stay-awake 'if [[ ${ANDROMARCHY:-} == 1 ]]; then exit 0; fi'
-  patch_update omarchy-update-boot 'if [[ ${ANDROMARCHY:-} == 1 ]]; then exit 0; fi'
-  patch_update omarchy-update-restart 'if [[ ${ANDROMARCHY:-} == 1 && ${1:-} == --reboot-only ]]; then exit 0; fi'
-  patch_update omarchy-snapshot 'if [[ ${ANDROMARCHY:-} == 1 && ${1:-} == create ]]; then exit 127; fi'
+  patch_command omarchy-update-stay-awake 'if [[ ${ANDROMARCHY:-} == 1 ]]; then exit 0; fi'
+  patch_command omarchy-update-boot 'if [[ ${ANDROMARCHY:-} == 1 ]]; then exit 0; fi'
+  patch_command omarchy-update-restart 'if [[ ${ANDROMARCHY:-} == 1 && ${1:-} == --reboot-only ]]; then exit 0; fi'
+  patch_command omarchy-snapshot 'if [[ ${ANDROMARCHY:-} == 1 && ${1:-} == create ]]; then exit 127; fi'
 
   # The guest sandbox is the Android app UID. Pacman's Linux sandbox and
   # mount-table space check cannot run under that UID.
@@ -50,15 +51,10 @@ fi
 # Our pinned Hyprland has no misc:bell_sound: Omarchy setting it put a config error bar on the desktop.
 sed -i --follow-symlinks '/^ *bell_sound = /d' "$O/default/hypr/looknfeel.lua"
 
-# ttfx comes from the x86-only Omarchy repo; without it the screensaver loops on "command not found"...
-if [ -f "$O/bin/omarchy-screensaver" ] && ! grep -q 'command -v ttfx >/dev/null || exit_screensaver' "$O/bin/omarchy-screensaver"; then
-  sed -i --follow-symlinks '/^trap exit_screensaver/a command -v ttfx >/dev/null || exit_screensaver' "$O/bin/omarchy-screensaver"
-fi
-# ...and the idle service's launcher would still open its full-screen terminal for that instant exit: a black blink
-# every idle period. Don't launch it at all.
-grep -q 'command -v ttfx >/dev/null || exit 0' "$O/bin/omarchy-launch-screensaver" ||
-  sed -i --follow-symlinks '0,/^pgrep -f .\[o\]rg.omarchy.screensaver/s//# Android\/ARM: no ttfx, no screensaver (its window opened and closed at once: a black blink)\ncommand -v ttfx >\/dev\/null || exit 0\n&/' \
-    "$O/bin/omarchy-launch-screensaver"
+# Guard both entry points. The idle launcher must check before it opens a terminal.
+screensaver_guard='if [[ ${ANDROMARCHY:-} == 1 ]]; then artwork=$HOME/.config/omarchy/branding/screensaver.txt; command -v ttfx >/dev/null && [[ -f $artwork && -r $artwork && -s $artwork ]] || exit 0; fi'
+patch_command omarchy-launch-screensaver "$screensaver_guard"
+patch_command omarchy-screensaver "$screensaver_guard"
 
 # The app's display (Hyprland output ANDROMARCHY-1) is the built-in panel: Omarchy recognises one by its connector name
 # (eDP/LVDS/DSI), e.g. for the brightness keys and the monitor panel's slider.

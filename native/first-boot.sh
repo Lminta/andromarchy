@@ -23,6 +23,14 @@ if [[ $loc != C.UTF-8 && ! -d /usr/lib/locale/$loc ]]; then
   [ -f "/usr/share/i18n/locales/$base" ] && localedef --no-archive -i "$base" -f UTF-8 "/usr/lib/locale/$loc" || true
 fi
 
+# Omarchy's desktop installer normally supplies the text used by ttfx.
+# Seed it for existing guests too, preserving any custom artwork.
+artwork=$HOME/.config/omarchy/branding/screensaver.txt
+logo=/usr/share/omarchy/logo.txt
+if [[ ! -e $artwork && ! -L $artwork && -s $logo ]]; then
+  mkdir -p "${artwork%/*}" && cp --update=none -- "$logo" "$artwork"
+fi
+
 [ -f "$done_mark" ] && exit 0
 
 # The app's uid is the only user: give it /root and bash (otherwise shells and terminals get /sbin/nologin).
