@@ -9,8 +9,8 @@
   <img src="docs/images/andromarchy-wordmark.png" alt="ANDROMARCHY" width="285">
 </p>
 
-**[Download the 1.1.4 ARM64 APK](https://github.com/Lminta/andromarchy_Xclipse/releases/download/v1.1.4/Andromarchy-1.1.4.apk)** ·
-[Release notes](https://github.com/Lminta/andromarchy_Xclipse/releases/tag/v1.1.4) ·
+**[Download the 1.1.4 ARM64 APK](https://github.com/Lminta/andromarchy/releases/download/v1.1.4/Andromarchy-1.1.4.apk)** ·
+[Release notes](https://github.com/Lminta/andromarchy/releases/tag/v1.1.4) ·
 [Getting started](#getting-started)
 
 Andromarchy runs **Omarchy**, an Arch Linux ARM desktop with the Hyprland Wayland compositor, inside an app
@@ -46,7 +46,7 @@ while Hyprland continues drawing, the app resumes the shared-memory display path
 startup, go to **Andromarchy Settings → Connection**, enable **Force software rendering**, and restart the app.
 
 Both versions can accelerate supported Linux OpenGL apps when launched with `andromarchy-virgl PROGRAM`.
-The 1.1.3 APK remains available for software composition on Xclipse. [Graphics notes and build instructions](docs/xclipse-port.md#portable-gpu-release-build) · [1.1.3 release](https://github.com/Lminta/andromarchy_Xclipse/releases/tag/v1.1.3)
+The 1.1.3 APK remains available for software composition on Xclipse. [Graphics notes and build instructions](docs/xclipse-port.md#portable-gpu-release-build) · [1.1.3 release](https://github.com/Lminta/andromarchy/releases/tag/v1.1.3)
 
 ## How it works
 
