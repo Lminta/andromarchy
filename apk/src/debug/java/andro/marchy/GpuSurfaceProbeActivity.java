@@ -17,6 +17,7 @@ public final class GpuSurfaceProbeActivity extends Activity implements SurfaceHo
     }
 
     private static native int present(Surface surface, String executable);
+    private static native int listenForFrame(Surface surface, String socketPath);
 
     private boolean submitted;
 
@@ -39,9 +40,12 @@ public final class GpuSurfaceProbeActivity extends Activity implements SurfaceHo
         }
         submitted = true;
         Surface surface = holder.getSurface();
+        boolean external = getIntent().getBooleanExtra("external_frame", false);
         String executable = new File(getFilesDir(), "gpu-buffer-probe").getPath();
+        String socketPath = new File(getFilesDir(), "gpu-frame-probe.sock").getPath();
         new Thread(() -> {
-            if (present(surface, executable) != 0) {
+            int result = external ? listenForFrame(surface, socketPath) : present(surface, executable);
+            if (result != 0) {
                 runOnUiThread(() -> Toast.makeText(this,
                         "GPU surface probe failed. See logcat.", Toast.LENGTH_LONG).show());
             }

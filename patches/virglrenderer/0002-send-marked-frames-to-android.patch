@@ -1,0 +1,44 @@
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -168,6 +168,11 @@
+    dl_dep,
+ ]
+ 
++if host_machine.system() == 'android'
++   virgl_sources += ['vrend/andromarchy_android_frame.c']
++   virgl_depends += [cc.find_library('android')]
++endif
++
+ if with_tracing == 'perfetto'
+    virgl_depends += [vperfetto_min_dep]
+ endif
+--- a/src/vrend/vrend_renderer.c
++++ b/src/vrend/vrend_renderer.c
+@@ -13760,6 +13760,10 @@
+    return video_memory;
+ }
+ 
++#ifdef __ANDROID__
++#include "andromarchy_android_frame.h"
++#endif
++
+ void vrend_context_emit_string_marker(struct vrend_context *ctx, GLsizei length, const char * message)
+ {
+ #ifdef __ANDROID__
+@@ -13770,10 +13774,12 @@
+        const struct vrend_sub_context *sub = ctx->sub;
+        if (sub && sub->nr_cbufs > 0 && sub->surf[0]) {
+           const struct vrend_surface *color = sub->surf[0];
+-          virgl_error("Andromarchy frame: framebuffer %u, texture %u, %ux%u\n",
+-                      sub->fb_id, color->gl_id,
+-                      u_minify(color->texture->base.width0, color->level),
+-                      u_minify(color->texture->base.height0, color->level));
++          const unsigned width = u_minify(color->texture->base.width0, color->level);
++          const unsigned height = u_minify(color->texture->base.height0, color->level);
++          const char *socket_path = getenv("ANDROMARCHY_VIRGL_FRAME_SOCKET");
++          if (socket_path && *socket_path &&
++              andromarchy_send_virgl_frame(socket_path, sub->fb_id, width, height) == 0)
++             virgl_error("Andromarchy frame: sent %ux%u\n", width, height);
+        }
+        return;
+     }

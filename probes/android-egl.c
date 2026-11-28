@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 /* Native Android EGL and AHardwareBuffer probe for a debuggable app UID. */
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
@@ -12,6 +13,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #ifdef ANDROMARCHY_SURFACE_PROBE
@@ -74,6 +76,30 @@ static int transfer_fence(int socket, int fence)
         return -1;
     memcpy(&fence, CMSG_DATA(cmsg), sizeof(fence));
     return fence;
+}
+
+static int accept_frame(const char *path)
+{
+    struct sockaddr_un address = { .sun_family = AF_UNIX };
+    if (strlen(path) >= sizeof(address.sun_path))
+        return -1;
+    strcpy(address.sun_path, path);
+    int listener = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+    if (listener < 0)
+        return -1;
+
+    int connection = -1;
+    if (bind(listener, (struct sockaddr *)&address, sizeof(address)) == 0) {
+        if (listen(listener, 1) == 0) {
+            LOG("Waiting for a VirGL frame at %s", path);
+            struct pollfd fd = { .fd = listener, .events = POLLIN };
+            if (poll(&fd, 1, 15000) > 0)
+                connection = accept4(listener, NULL, NULL, SOCK_CLOEXEC);
+        }
+        unlink(path);
+    }
+    close(listener);
+    return connection;
 }
 
 #ifndef ANDROMARCHY_SURFACE_PROBE
@@ -142,7 +168,9 @@ static void on_presented(void *context, ASurfaceTransactionStats *stats)
 
 static int present_buffer(ANativeWindow *window, AHardwareBuffer *buffer, int fence)
 {
-    const ARect source = { .right = BUFFER_SIZE, .bottom = BUFFER_SIZE };
+    AHardwareBuffer_Desc desc;
+    AHardwareBuffer_describe(buffer, &desc);
+    const ARect source = { .right = desc.width, .bottom = desc.height };
     const ARect destination = {
         .right = ANativeWindow_getWidth(window),
         .bottom = ANativeWindow_getHeight(window),
@@ -451,6 +479,28 @@ static int receive_and_present(int socket, ANativeWindow *window)
     return result;
 }
 
+JNIEXPORT jint JNICALL Java_andro_marchy_GpuSurfaceProbeActivity_listenForFrame(
+        JNIEnv *env, jclass clazz, jobject surface, jstring socket_path)
+{
+    (void)clazz;
+    ANativeWindow *window = ANativeWindow_fromSurface(env, surface);
+    if (!window)
+        return 1;
+
+    const char *path = (*env)->GetStringUTFChars(env, socket_path, NULL);
+    int connection = path ? accept_frame(path) : -1;
+    int result = -1;
+    if (connection >= 0) {
+        result = receive_and_present(connection, window);
+        close(connection);
+    }
+    if (path)
+        (*env)->ReleaseStringUTFChars(env, socket_path, path);
+    ANativeWindow_release(window);
+    LOG("External VirGL Surface submission: %s", result == 0 ? "passed" : "failed");
+    return result;
+}
+
 JNIEXPORT jint JNICALL Java_andro_marchy_GpuSurfaceProbeActivity_present(
         JNIEnv *env, jclass clazz, jobject surface, jstring executable)
 {
@@ -502,6 +552,16 @@ int main(int argc, char **argv)
     if (argc == 2 && strcmp(argv[1], "--surface-producer") == 0) {
         alarm(10);
         return run_probe(PRODUCER_SOCKET, 0, 1);
+    }
+
+    if (argc == 3 && strcmp(argv[1], "--receive-frame") == 0) {
+        alarm(20);
+        int socket = accept_frame(argv[2]);
+        if (socket < 0)
+            return 1;
+        int result = run_probe(socket, 1, 0);
+        close(socket);
+        return result;
     }
 
     int sockets[2];
