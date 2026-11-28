@@ -9,8 +9,8 @@
   <img src="docs/images/andromarchy-wordmark.png" alt="ANDROMARCHY" width="285">
 </p>
 
-**[Download the 1.1.2 APK](https://github.com/Lminta/andromarchy_Xclipse/releases/download/v1.1.2/Andromarchy-1.1.2.apk)** ·
-[Release notes](https://github.com/Lminta/andromarchy_Xclipse/releases/tag/v1.1.2) ·
+**[Download the 1.1.3 APK](https://github.com/Lminta/andromarchy_Xclipse/releases/download/v1.1.3/Andromarchy-1.1.3.apk)** ·
+[Release notes](https://github.com/Lminta/andromarchy_Xclipse/releases/tag/v1.1.3) ·
 [Getting started](#getting-started)
 
 Andromarchy runs **Omarchy**, an Arch Linux ARM desktop with the Hyprland Wayland compositor, inside an Android app.
