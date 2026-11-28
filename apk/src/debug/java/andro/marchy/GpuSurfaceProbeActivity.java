@@ -8,13 +8,15 @@ import android.view.SurfaceView;
 import android.view.WindowManager;
 import android.widget.Toast;
 
+import java.io.File;
+
 /** ADB-only probe that sends an EGL-rendered hardware buffer to SurfaceFlinger. */
 public final class GpuSurfaceProbeActivity extends Activity implements SurfaceHolder.Callback {
     static {
         System.loadLibrary("andromarchy_gpu_probe");
     }
 
-    private static native int present(Surface surface);
+    private static native int present(Surface surface, String executable);
 
     private boolean submitted;
 
@@ -36,9 +38,14 @@ public final class GpuSurfaceProbeActivity extends Activity implements SurfaceHo
             return;
         }
         submitted = true;
-        if (present(holder.getSurface()) != 0) {
-            Toast.makeText(this, "GPU surface probe failed. See logcat.", Toast.LENGTH_LONG).show();
-        }
+        Surface surface = holder.getSurface();
+        String executable = new File(getFilesDir(), "gpu-buffer-probe").getPath();
+        new Thread(() -> {
+            if (present(surface, executable) != 0) {
+                runOnUiThread(() -> Toast.makeText(this,
+                        "GPU surface probe failed. See logcat.", Toast.LENGTH_LONG).show());
+            }
+        }, "gpu-surface-probe").start();
     }
 
     @Override
