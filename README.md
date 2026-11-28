@@ -1,6 +1,11 @@
 > [!WARNING]
 > The Galaxy Tab S10 FE port is an AI-built personal project, provided as-is with no guarantees.
 
+<p align="center">
+  <img src="docs/images/andromarchy-logo.png" alt="Andromarchy’s green ouroboros woven into the Omarchy emblem" width="330"><br>
+  <img src="docs/images/andromarchy-wordmark.png" alt="ANDROMARCHY" width="285">
+</p>
+
 **Galaxy Tab S10 FE release** [Andromarchy 1.1.2](https://github.com/Lminta/andromarchy_Xclipse/releases/tag/v1.1.2) | [Download the ARM64 APK](https://github.com/Lminta/andromarchy_Xclipse/releases/download/v1.1.2/Andromarchy-1.1.2.apk) | [Xclipse setup and documentation](https://github.com/Lminta/andromarchy_Xclipse/blob/feature/xclipse-support/README.md)
 
 
