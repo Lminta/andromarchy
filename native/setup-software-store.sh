@@ -10,9 +10,9 @@ if ! pacman -Q flatpak gnome-software >/dev/null 2>&1; then
     # The stock ISO has neither package. Use its configured signing keys and
     # repositories. Leave system upgrades to the user's Omarchy updater.
     if [[ ! -s /var/lib/pacman/sync/extra.db ]]; then
-        sudo env SYSTEMD_OFFLINE=1 pacman -Sy --noconfirm
+        /opt/lotfix/fakeroot-run env SYSTEMD_OFFLINE=1 pacman -Sy --noconfirm
     fi
-    sudo env SYSTEMD_OFFLINE=1 pacman -S --needed --noconfirm flatpak gnome-software
+    /opt/lotfix/fakeroot-run env SYSTEMD_OFFLINE=1 pacman -S --needed --noconfirm flatpak gnome-software
 fi
 
 data=${XDG_DATA_HOME:-"$HOME/.local/share"}/flatpak

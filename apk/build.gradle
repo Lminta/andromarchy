@@ -31,8 +31,8 @@ android {
         // Gradle warning; Android installs and runs such apps.
         minSdk = 30
         targetSdk = 28
-        versionCode = 6
-        versionName = "1.1.1"
+        versionCode = 7
+        versionName = "1.1.2"
         manifestPlaceholders = [appLabel: isolatedInstall ? "Andromarchy Setup Test" : "Andromarchy"]
         buildConfigField "String", "ROOTFS_URL", groovy.json.JsonOutput.toJson(rootfsUrl)
         buildConfigField "boolean", "ISO_INSTALLER", isoBundle ? "true" : "false"
@@ -135,6 +135,8 @@ def guestFixes = [
     "../native/repair-mise-shims.py": "opt/lotfix/repair-mise-shims",
     "../native/nm-online-android.sh": "usr/local/bin/nm-online",
     "../native/sudo-shim.sh": "usr/local/bin/sudo",
+    "../native/fakeroot-run.sh": "opt/lotfix/fakeroot-run",
+    "../native/sudo-auth.py": "opt/lotfix/sudo-auth",
     "../native/pkexec-shim.sh": "usr/local/bin/pkexec",
     "../native/systemctl-wrapper.sh": "usr/local/bin/systemctl",
     "../native/systemd-run-shim.sh": "usr/local/bin/systemd-run",

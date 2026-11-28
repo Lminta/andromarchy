@@ -113,6 +113,7 @@ rm -rf /tmp/fc && mkdir -p /tmp/fc && curl -fsSL https://github.com/dex4er/fakec
 # Omarchy's "Install" menus use sudo and yay. No real root on Android: sudo runs commands as fake root
 # (native/sudo-shim.sh); yay is the upstream static aarch64 release (Go: works through go-syscalls).
 install -m 755 $L/native/sudo-shim.sh /usr/local/bin/sudo
+install -m 755 $L/native/fakeroot-run.sh /opt/lotfix/fakeroot-run
 # bubblewrap needs user namespaces (denied to apps): GTK's image loaders (glycin) and others run through it.
 install -m 755 $L/native/bwrap-shim.sh /usr/local/bin/bwrap
 # pkexec (polkit, setuid) -> the same fake root as sudo.

@@ -32,8 +32,8 @@ fi
 
 # Initialize fresh package signing state, using the keyrings shipped on the
 # official ISO. Subsequent keyring refreshes are handled by Omarchy.
-sudo env SYSTEMD_OFFLINE=1 pacman-key --init
-sudo env SYSTEMD_OFFLINE=1 pacman-key --populate
+/opt/lotfix/fakeroot-run env SYSTEMD_OFFLINE=1 pacman-key --init
+/opt/lotfix/fakeroot-run env SYSTEMD_OFFLINE=1 pacman-key --populate
 
 /opt/lotfix/fix-abs-needed.sh --all
 andromarchy-protect save -q

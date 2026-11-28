@@ -30,7 +30,7 @@ The Tab S10 FE desktop, input, and VirGL were verified on the primary Android us
 ## Install
 
 1. Install `Andromarchy.apk`. For the Tab S10 FE, build it with the [official ISO installer bundle](docs/xclipse-port.md#official-iso-installer). Adreno devices can continue using the [legacy Andromarchy installer](../../releases/latest).
-2. Open it. The official ISO setup asks for a Linux username and password, timezone, Git identity, and keyboard layouts. You can pause the download and resume it using the saved bytes.
+2. Open it. The official ISO setup asks for a Linux username and password, timezone, Git identity, and keyboard layouts. Use that Linux password when `sudo` prompts. You can pause the download and resume it using the saved bytes.
 3. The desktop appears. Omarchy's menu opens with **Super + Space**.
 
 The [user guide](docs/user-guide.md) explains the touch gestures, the on-screen keyboard, the Android settings to
