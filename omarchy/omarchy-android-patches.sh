@@ -56,6 +56,25 @@ screensaver_guard='if [[ ${ANDROMARCHY:-} == 1 ]]; then artwork=$HOME/.config/om
 patch_command omarchy-launch-screensaver "$screensaver_guard"
 patch_command omarchy-screensaver "$screensaver_guard"
 
+# Touch events do not produce terminal input. Listen for the Android surface
+# to send a wake byte while this screensaver owns the pipe.
+for saver in "$O/bin/omarchy-screensaver" /usr/bin/omarchy-screensaver; do
+  if [ -f "$saver" ] && grep -Fq 'if read -n1 -t 1 || ! screensaver_in_focus; then' "$saver"; then
+    sed -i --follow-symlinks '
+/^wait_for_terminal_resize$/a\
+if [[ ${ANDROMARCHY:-} == 1 && -n ${XDG_RUNTIME_DIR:-} ]]; then\
+  touch_pipe=$XDG_RUNTIME_DIR/screensaver-touch\
+  if [[ -p $touch_pipe ]] || mkfifo -m 600 -- "$touch_pipe"; then\
+    exec {touch_fd}<>"$touch_pipe"\
+    touch_read_timeout=0.2\
+    trap '\''rm -f -- "$touch_pipe"'\'' EXIT\
+  fi\
+fi
+s/if read -n1 -t 1 || ! screensaver_in_focus; then/if read -n1 -t "${touch_read_timeout:-1}" || { [[ -n ${touch_fd:-} ]] \&\& read -t 0 -u "$touch_fd"; } || ! screensaver_in_focus; then/
+' "$saver"
+  fi
+done
+
 # The app's display (Hyprland output ANDROMARCHY-1) is the built-in panel: Omarchy recognises one by its connector name
 # (eDP/LVDS/DSI), e.g. for the brightness keys and the monitor panel's slider.
 grep -rl 'eDP|LVDS|DSI)' "$O"/bin "$O"/shell | xargs -r sed -i --follow-symlinks 's/(eDP|LVDS|DSI)/(eDP|LVDS|DSI|ANDROMARCHY)/g'

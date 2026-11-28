@@ -27,6 +27,9 @@ import android.os.Bundle;
 import android.os.IBinder;
 import android.os.ParcelFileDescriptor;
 import android.os.RemoteException;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.OsConstants;
 import android.util.Log;
 import android.util.SparseArray;
 import android.view.Display;
@@ -48,6 +51,9 @@ import android.widget.FrameLayout;
 import android.widget.Toast;
 import android.util.DisplayMetrics;   // ADDED
 
+import java.io.File;
+import java.io.FileDescriptor;
+import java.io.InterruptedIOException;
 import java.nio.charset.StandardCharsets;
 
 
@@ -1244,6 +1250,17 @@ public class MainActivity extends Activity
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
+        if (!isMouseEvent(event)) {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN)
+                screensaverWakeTouch = wakeScreensaver();
+            if (screensaverWakeTouch) {
+                // Keep the wake gesture from activating whatever is behind the screensaver.
+                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL)
+                    screensaverWakeTouch = false;
+                return true;
+            }
+        }
         if (event.getActionMasked() == MotionEvent.ACTION_DOWN && !surfaceView.isFocused())
             surfaceView.requestFocus();
         if (event.getActionMasked() == MotionEvent.ACTION_UP && mPointerCaptureEnabled)
@@ -2106,6 +2123,30 @@ public class MainActivity extends Activity
     // 原有 handleTouchEvent 一字未改
     private boolean redirected; // first launch: handed over to InstallActivity in onCreate
     private Backlight backlight; // a FileObserver must stay referenced, or it stops when collected
+    private boolean screensaverWakeTouch;
+
+    private boolean wakeScreensaver() {
+        if (BuildConfig.COMPATIBLE)
+            return false;
+        File pipe = new File(SessionService.runDir(this), "screensaver-touch");
+        FileDescriptor fd;
+        try {
+            // Opening a FIFO without a reader fails immediately, including after a crash.
+            fd = Os.open(pipe.getPath(), OsConstants.O_WRONLY | OsConstants.O_NONBLOCK | OsConstants.O_NOFOLLOW, 0);
+        } catch (ErrnoException e) {
+            return false;
+        }
+        try {
+            return OsConstants.S_ISFIFO(Os.fstat(fd).st_mode) && Os.write(fd, new byte[] {1}, 0, 1) == 1;
+        } catch (ErrnoException | InterruptedIOException e) {
+            return false;
+        } finally {
+            try {
+                Os.close(fd);
+            } catch (ErrnoException ignored) {
+            }
+        }
+    }
 
     private boolean handleTouchEvent(MotionEvent event) {
         int action = event.getActionMasked();
