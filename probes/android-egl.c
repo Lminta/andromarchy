@@ -26,6 +26,7 @@
 #include <sys/eventfd.h>
 #include <time.h>
 #include <sys/time.h>
+#include "gpu_desktop.h"
 #endif
 
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "AndromarchyGpuProbe", __VA_ARGS__)
@@ -550,7 +551,8 @@ static int receive_and_present(int socket, ANativeWindow *window)
 }
 
 JNIEXPORT jint JNICALL Java_andro_marchy_Native_nativeListenForGpuStream(
-        JNIEnv *env, jclass clazz, jobject surface, jstring socket_path, jstring flag_path, jobject stop)
+        JNIEnv *env, jclass clazz, jobject surface, jstring socket_path, jstring flag_path,
+        jstring failed_path, jstring ready_path, jobject stop)
 {
     (void)clazz;
     jclass stop_class = (*env)->GetObjectClass(env, stop);
@@ -561,20 +563,34 @@ JNIEXPORT jint JNICALL Java_andro_marchy_Native_nativeListenForGpuStream(
     if (!window)
         return 1;
     const char *path = (*env)->GetStringUTFChars(env, socket_path, NULL);
-    const char *flag = path ? (*env)->GetStringUTFChars(env, flag_path, NULL) : NULL;
-    ASurfaceControl *layer = flag ? ASurfaceControl_createFromWindow(window, "Andromarchy VirGL stream") : NULL;
+    const char *failed = path ? (*env)->GetStringUTFChars(env, failed_path, NULL) : NULL;
+    const char *ready = failed ? (*env)->GetStringUTFChars(env, ready_path, NULL) : NULL;
+    const char *flag = ready && flag_path ? (*env)->GetStringUTFChars(env, flag_path, NULL) : NULL;
+    ASurfaceControl *layer = ready && (!flag_path || flag)
+        ? ASurfaceControl_createFromWindow(window, "Andromarchy VirGL stream") : NULL;
+    if (layer)
+        unlink(path); /* The previous app process may have been killed with the socket still bound. */
     int listener = layer ? open_frame_socket(path) : -1;
     unsigned presented = 0;
+    bool stream_failed = false;
     if (listener >= 0) {
-        char ready_path[256];
-        const char *name = strrchr(flag, '/');
-        int ready_length = name ? snprintf(ready_path, sizeof(ready_path), "%.*s/gpu-stream.ready",
-                                          (int)(name - flag), flag) : -1;
-        bool ready_allowed = ready_length > 0 && (size_t)ready_length < sizeof(ready_path);
-        while (!(*env)->CallBooleanMethod(env, stop, is_stopped) && access(flag, F_OK) == 0) {
+        uint64_t last_present_commit = andromarchy_skipped_software_frames();
+        unsigned missed_polls = 0;
+        while (!(*env)->CallBooleanMethod(env, stop, is_stopped) &&
+               access(failed, F_OK) != 0 && (!flag || access(flag, F_OK) == 0)) {
             int connection = poll_frame(listener, 200);
-            if (connection < 0)
+            if (connection < 0) {
+                /* SHM commits continue when the compositor draws. Two newer
+                 * commits and two empty polls distinguish a stall from idle
+                 * or a single commit reported after its present fence. */
+                if (presented && andromarchy_skipped_software_frames() - last_present_commit >= 2 &&
+                    ++missed_polls >= 2) {
+                    LOG("VirGL stopped presenting while Hyprland was drawing");
+                    stream_failed = true;
+                    break;
+                }
                 continue;
+            }
             int completed = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
             int callback_fd = completed >= 0 ? dup(completed) : -1;
             bool submitted = callback_fd >= 0 && receive_on_layer(connection, window, layer, callback_fd) == 0;
@@ -590,19 +606,27 @@ JNIEXPORT jint JNICALL Java_andro_marchy_Native_nativeListenForGpuStream(
             }
             if (completed >= 0)
                 close(completed);
-            if (!submitted || status != 1)
-                break; /* Removing the child layer reveals the software path. */
+            if (!submitted || status != 1) {
+                stream_failed = true;
+                break;
+            }
+            last_present_commit = andromarchy_skipped_software_frames();
+            missed_polls = 0;
             ++presented;
-            if (presented == 1 && ready_allowed && !(*env)->CallBooleanMethod(env, stop, is_stopped)) {
-                int ready = open(ready_path, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
-                if (ready >= 0)
-                    close(ready);
+            if (presented == 1 && !(*env)->CallBooleanMethod(env, stop, is_stopped)) {
+                int ready_fd = open(ready, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+                if (ready_fd >= 0)
+                    close(ready_fd);
             }
             if (presented == 1 || presented % 30 == 0)
                 LOG("VirGL stream presented %u frames", presented);
         }
-        if (ready_allowed)
-            unlink(ready_path);
+        if (stream_failed && !(*env)->CallBooleanMethod(env, stop, is_stopped)) {
+            int failed_fd = open(failed, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+            if (failed_fd >= 0)
+                close(failed_fd);
+        }
+        unlink(ready);
         close(listener);
         unlink(path);
     }
@@ -617,6 +641,10 @@ JNIEXPORT jint JNICALL Java_andro_marchy_Native_nativeListenForGpuStream(
     }
     if (flag)
         (*env)->ReleaseStringUTFChars(env, flag_path, flag);
+    if (ready)
+        (*env)->ReleaseStringUTFChars(env, ready_path, ready);
+    if (failed)
+        (*env)->ReleaseStringUTFChars(env, failed_path, failed);
     if (path)
         (*env)->ReleaseStringUTFChars(env, socket_path, path);
     ANativeWindow_release(window);

@@ -61,3 +61,4 @@ install -m644 "$src/COPYING-gl4es" "$licenses/COPYING-gl4es"
 printf '%s\n' \
     'VirGL 1.3.0 and libepoxy 1.5.10, with Termux Android patches and Andromarchy frame export patches.' \
     'https://github.com/termux/termux-packages/tree/c9e1b12fdf3483d4a66b0b19bf752098a39f8815/packages/virglrenderer-android' > "$licenses/SOURCE"
+printf '%s\n' 'Andromarchy VirGL frame export' > "$output/desktop-frame-export"

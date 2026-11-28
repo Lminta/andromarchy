@@ -246,8 +246,10 @@ public class MainActivity extends Activity
         String helperPath = getApplicationInfo().nativeLibraryDir + "/libfdhelper.so";
         String bridgePath = getCacheDir().getAbsolutePath() + "/andromarchy_fdbridge.sock";
         Native.nativeSetCompatibleMode(BuildConfig.COMPATIBLE);
-        String gpuReady = BuildConfig.DEBUG && new File(SessionService.runDir(this), "debug-virgl-direct").isFile()
-                ? new File(SessionService.runDir(this), "gpu-stream.ready").getPath() : null;
+        File run = SessionService.runDir(this);
+        String gpuReady = SessionService.automaticVirglDesktop(this)
+                || (BuildConfig.DEBUG && new File(run, "debug-virgl-direct").isFile())
+                ? new File(run, SessionService.GPU_STREAM_READY).getPath() : null;
         Native.nativeConfigure(sock, useRoot, helperPath, bridgePath, SessionService.softwareRendering(this), gpuReady);
         if (BuildConfig.COMPATIBLE)
             attachCompatibleFd();
@@ -1042,19 +1044,29 @@ public class MainActivity extends Activity
         }
     }
 
+    // A replacement Surface must wait for the old listener to unlink its socket.
+    private static final java.util.concurrent.Executor GPU_STREAM_WORKER =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
     private java.util.concurrent.atomic.AtomicBoolean gpuStreamStop;
 
     @Override
     public void surfaceCreated(SurfaceHolder holder) {
-        File streamFlag = new File(SessionService.runDir(this), "debug-virgl-stream");
-        if (BuildConfig.DEBUG && streamFlag.isFile()) {
+        File run = SessionService.runDir(this);
+        File streamFlag = new File(run, "debug-virgl-stream");
+        boolean automatic = SessionService.automaticVirglDesktop(this);
+        if (automatic || (BuildConfig.DEBUG && streamFlag.isFile())) {
             System.loadLibrary("andromarchy_gpu_probe");
             Surface surface = holder.getSurface();
             String path = new File(getFilesDir(), "gpu-frame-probe.sock").getPath();
             var stop = new java.util.concurrent.atomic.AtomicBoolean();
             gpuStreamStop = stop;
-            new Thread(() -> Native.nativeListenForGpuStream(surface, path, streamFlag.getPath(), stop),
-                    "gpu-desktop-stream").start();
+            String flag = automatic ? null : streamFlag.getPath();
+            String failed = new File(run, SessionService.GPU_STREAM_FAILED).getPath();
+            String ready = new File(run, SessionService.GPU_STREAM_READY).getPath();
+            GPU_STREAM_WORKER.execute(() -> {
+                if (!stop.get())
+                    Native.nativeListenForGpuStream(surface, path, flag, failed, ready, stop);
+            });
             return;
         }
         if (BuildConfig.DEBUG && new File(SessionService.runDir(this), "debug-virgl-capture").delete()) {

@@ -7,6 +7,7 @@
 #include <poll.h>
 #include <jni.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,6 +22,7 @@
 #include "anw_hidden.h"
 #include "camera_service.h"
 #include "display_consumer.h"
+#include "gpu_desktop.h"
 #include "native_audio.h"
 #include "protocol.h"
 #include "socket_utils.h"
@@ -91,6 +93,7 @@ static struct consumer_state g_state = {
 static pthread_mutex_t cfg_lock = PTHREAD_MUTEX_INITIALIZER;
 static char cfg_socket_path[256];
 static char cfg_gpu_ready_path[256];
+static _Atomic uint64_t skipped_software_frames;
 static bool cfg_software;
 static bool cfg_use_root = false;
 static bool cfg_use_compatible_bridge = false;
@@ -622,6 +625,11 @@ static void on_exit_fallback(void *userdata)
     (*g_jvm)->DetachCurrentThread(g_jvm);
 }
 
+uint64_t andromarchy_skipped_software_frames(void)
+{
+    return atomic_load_explicit(&skipped_software_frames, memory_order_relaxed);
+}
+
 static void present_software_frame(struct consumer_state *s)
 {
     if (select_dmabuf(s->ctx, 0) < 0) {
@@ -642,8 +650,10 @@ static void present_software_frame(struct consumer_state *s)
             s->skipping_software_copy = ready;
             LOGI("VirGL desktop: software copy %s", ready ? "paused" : "resumed");
         }
-        if (ready)
+        if (ready) {
+            atomic_fetch_add_explicit(&skipped_software_frames, 1, memory_order_relaxed);
             return;
+        }
     }
 
     ANativeWindow_Buffer out;

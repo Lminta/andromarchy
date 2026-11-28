@@ -52,9 +52,10 @@ set_target_properties(fdhelper PROPERTIES
 
 target_link_libraries(fdhelper log)
 
-if(ANDROMARCHY_SURFACE_PROBE)
+if(ANDROMARCHY_SURFACE_PROBE OR ANDROMARCHY_VIRGL_DESKTOP)
     add_library(andromarchy_gpu_probe SHARED ../../../../probes/android-egl.c)
     target_compile_definitions(andromarchy_gpu_probe PRIVATE ANDROMARCHY_SURFACE_PROBE)
     target_compile_options(andromarchy_gpu_probe PRIVATE -Wall -Wextra -Werror)
-    target_link_libraries(andromarchy_gpu_probe android EGL GLESv3 log)
+    target_include_directories(andromarchy_gpu_probe PRIVATE .)
+    target_link_libraries(andromarchy_gpu_probe andromarchy_consumer android EGL GLESv3 log)
 endif()

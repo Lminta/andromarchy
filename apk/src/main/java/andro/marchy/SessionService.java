@@ -10,6 +10,7 @@ import android.content.BroadcastReceiver;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.os.BatteryManager;
+import android.os.Build;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -65,6 +66,8 @@ public class SessionService extends Service {
     }
 
     static final String FORCE_SOFTWARE = "force_software_rendering";
+    static final String GPU_STREAM_READY = "gpu-stream.ready";
+    static final String GPU_STREAM_FAILED = "gpu-stream.failed";
     private static Boolean softwareRendering;
     private static boolean forceSoftware;
 
@@ -74,9 +77,15 @@ public class SessionService extends Service {
             forceSoftware = ctx.getSharedPreferences("andromarchy_settings", MODE_PRIVATE)
                     .getBoolean(FORCE_SOFTWARE, false);
             softwareRendering = !BuildConfig.COMPATIBLE && (forceSoftware || !canOpenKgsl());
-            Log.i(TAG, "Display backend: " + (softwareRendering ? "software" : "KGSL"));
+            Log.i(TAG, "Display transport: " + (softwareRendering ? "shared memory" : "KGSL"));
         }
         return softwareRendering;
+    }
+
+    static boolean automaticVirglDesktop(Context ctx) {
+        return BuildConfig.VIRGL_DESKTOP && Build.VERSION.SDK_INT >= 36
+                && softwareRendering(ctx) && !forceSoftware
+                && new File(ctx.getApplicationInfo().nativeLibraryDir, "libvirglserver.so").canExecute();
     }
 
     private static boolean canOpenKgsl() {
@@ -96,6 +105,11 @@ public class SessionService extends Service {
     }
 
     public static void start(Context ctx) {
+        if (!started) {
+            File run = runDir(ctx);
+            new File(run, GPU_STREAM_READY).delete();
+            new File(run, GPU_STREAM_FAILED).delete();
+        }
         ctx.startForegroundService(new Intent(ctx, SessionService.class));
     }
 
@@ -240,9 +254,8 @@ public class SessionService extends Service {
         if (softwareRendering(this) && !forceSoftware && virgl.canExecute()) {
             Map<String, String> virglEnvironment = new HashMap<>();
             virglEnvironment.put("LD_LIBRARY_PATH", libDir);
-            // ADB-only experiment. Software presentation runs alongside the export
-            // while the Android hardware buffer receiver is still a debug Activity.
-            boolean requested = BuildConfig.DEBUG && new File(run, "debug-virgl-frames").isFile();
+            boolean requested = automaticVirglDesktop(this)
+                    || (BuildConfig.DEBUG && new File(run, "debug-virgl-frames").isFile());
             if (requested) {
                 virglEnvironment.put("ANDROMARCHY_VIRGL_FRAME_MARKER", "1");
                 virglEnvironment.put("ANDROMARCHY_VIRGL_FRAME_SOCKET",
@@ -254,6 +267,13 @@ public class SessionService extends Service {
                 exportDesktopFrame = requested;
             } catch (IOException e) {
                 Log.w(TAG, "Could not start the optional VirGL server", e);
+                if (requested) {
+                    try {
+                        new File(run, GPU_STREAM_FAILED).createNewFile();
+                    } catch (IOException failure) {
+                        Log.w(TAG, "Could not mark the GPU stream unavailable", failure);
+                    }
+                }
             }
         }
 
@@ -305,15 +325,14 @@ public class SessionService extends Service {
         env.put("OMARCHY_PATH", "/usr/share/omarchy");
         String compositor = "export PATH=/usr/share/omarchy/bin:$PATH; exec /usr/bin/Hyprland";
         if (exportDesktopFrame) {
-            if (new File(run, "debug-virgl-direct").isFile()) {
-                File ready = new File(run, "gpu-stream.ready");
-                ready.delete();
-                env.put("ANDROMARCHY_VIRGL_READY_FILE", ready.getPath());
+            if (automaticVirglDesktop(this) || new File(run, "debug-virgl-direct").isFile()) {
+                env.put("ANDROMARCHY_VIRGL_READY_FILE", new File(run, GPU_STREAM_READY).getPath());
             }
             compositor = "export PATH=/usr/share/omarchy/bin:$PATH; "
                     + "for i in $(seq 40); do [ -S \"$XDG_RUNTIME_DIR/virgl-test.sock\" ]"
                     + " && break; sleep 0.05; done; "
                     + "ANDROMARCHY_VIRGL_FRAME_MARKER=1 andromarchy-virgl /usr/bin/Hyprland; "
+                    + "touch \"$XDG_RUNTIME_DIR/" + GPU_STREAM_FAILED + "\"; "
                     + "exec /usr/bin/Hyprland";
         }
         spawn("hyprland", List.of(launcher, "-c", compositor), env);

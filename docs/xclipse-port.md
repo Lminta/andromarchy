@@ -45,7 +45,9 @@ Create `files/run/debug-virgl-capture` before opening the app to capture one GPU
 
 The compositor keeps VirGL scoped to its own rendering. Hyprland's normal app launcher restores llvmpipe for child processes, while `andromarchy-virgl` remains available for explicit per-app use. The Tab S10 FE produced a fresh Omarchy desktop-ready marker and a signalled 1440×900 present fence together after this change.
 
-Use `files/run/debug-virgl-stream` instead of the one-frame capture flag to test a continuous stream. The receiver keeps one SurfaceControl layer and waits for each present fence before submitting the next frame. The Tab S10 FE presented at least 180 frames while a Wayland animation was running. The exporter still allocates a fresh buffer for each frame and the shared-memory path still runs alongside it.
+Use `files/run/debug-virgl-stream` for continuous presentation and `files/run/debug-virgl-direct` to pause the CPU copies after the first signalled present fence. The receiver keeps one SurfaceControl layer. On Android 16 it returns release fences so the exporter can safely reuse its three hardware buffers.
+
+Build with `-PandromarchyVirglDesktop=true`, a frame-export bundle, and a guest graphics overlay built with the Hyprland patches to try automatic selection on Android 16. **Force software rendering** and an accessible KGSL device take priority. On the Tab S10 FE in Android user 10, the desktop selected VirGL without debug flags and stayed accelerated through idle. Removing the export socket during a Wayland animation left Hyprland running. Its shared-memory frame commits let the app detect the stalled GPU stream, retire the GPU layer, and resume CPU readback and Android software copies.
 
 ## Qualcomm dependencies
 
