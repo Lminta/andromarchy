@@ -25,6 +25,13 @@
 #define BUFFER_SIZE 64
 #define PRODUCER_SOCKET 3
 
+#ifdef ANDROMARCHY_VIRGL_PROBE
+#include <stdbool.h>
+#include <virglrenderer.h>
+#include <virgl_protocol.h>
+#include <virgl_hw.h>
+#endif
+
 #ifndef ANDROMARCHY_SURFACE_PROBE
 static PFNEGLCREATESYNCKHRPROC create_sync;
 static PFNEGLDESTROYSYNCKHRPROC destroy_sync;
@@ -166,26 +173,30 @@ static int present_buffer(ANativeWindow *window, AHardwareBuffer *buffer, int fe
 #else
 /* Model the VirGL handoff: the renderer owns a texture, and Android owns the
  * presentation buffer. Copy between them on the GPU before exporting a fence. */
-static int render_and_blit(GLuint output, int pattern)
+static int render_and_blit(GLuint output, int pattern, GLuint source)
 {
-    GLuint fb, texture;
+    GLuint fb, texture = source;
     glGenFramebuffers(1, &fb);
-    glGenTextures(1, &texture);
-    glBindTexture(GL_TEXTURE_2D, texture);
-    glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, BUFFER_SIZE, BUFFER_SIZE);
+    if (!source) {
+        glGenTextures(1, &texture);
+        glBindTexture(GL_TEXTURE_2D, texture);
+        glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, BUFFER_SIZE, BUFFER_SIZE);
+    }
     glBindFramebuffer(GL_FRAMEBUFFER, fb);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
 
     int result = -1;
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
-        glClearColor(1, 0, 1, 1);
-        glClear(GL_COLOR_BUFFER_BIT);
-        if (pattern) {
-            glEnable(GL_SCISSOR_TEST);
-            glScissor(0, 0, BUFFER_SIZE / 2, BUFFER_SIZE);
-            glClearColor(0, 1, 0, 1);
+        if (!source) {
+            glClearColor(1, 0, 1, 1);
             glClear(GL_COLOR_BUFFER_BIT);
-            glDisable(GL_SCISSOR_TEST);
+            if (pattern) {
+                glEnable(GL_SCISSOR_TEST);
+                glScissor(0, 0, BUFFER_SIZE / 2, BUFFER_SIZE);
+                glClearColor(0, 1, 0, 1);
+                glClear(GL_COLOR_BUFFER_BIT);
+                glDisable(GL_SCISSOR_TEST);
+            }
         }
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, output);
         glBlitFramebuffer(0, 0, BUFFER_SIZE, BUFFER_SIZE,
@@ -195,11 +206,12 @@ static int render_and_blit(GLuint output, int pattern)
     }
     glBindFramebuffer(GL_FRAMEBUFFER, output);
     glDeleteFramebuffers(1, &fb);
-    glDeleteTextures(1, &texture);
+    if (!source)
+        glDeleteTextures(1, &texture);
     return result;
 }
 
-static int probe_android_egl(int socket, int receiver, int pattern)
+static int probe_android_egl(int socket, int receiver, int pattern, GLuint source)
 {
     EGLDisplay display = eglGetCurrentDisplay();
 
@@ -240,7 +252,7 @@ static int probe_android_egl(int socket, int receiver, int pattern)
     if (complete != GL_FRAMEBUFFER_COMPLETE) {
         fprintf(stderr, "AHardwareBuffer framebuffer: 0x%x\n", complete);
     } else if (!receiver) {
-        if (render_and_blit(fb, pattern) == 0)
+        if (render_and_blit(fb, pattern, source) == 0)
             result = send_buffer(display, socket, buffer);
         if (result != 0)
             LOG("Could not submit rendered buffer and fence: EGL 0x%x", eglGetError());
@@ -261,6 +273,102 @@ static int probe_android_egl(int socket, int receiver, int pattern)
     AHardwareBuffer_release(buffer);
     return result;
 }
+
+#ifdef ANDROMARCHY_VIRGL_PROBE
+struct virgl_egl {
+    EGLDisplay display;
+    EGLConfig config;
+    EGLSurface surface;
+};
+
+static virgl_renderer_gl_context virgl_create_context(void *cookie, int scanout,
+        struct virgl_renderer_gl_ctx_param *params)
+{
+    (void)scanout;
+    struct virgl_egl *egl = cookie;
+    const EGLint attrs[] = {
+        EGL_CONTEXT_MAJOR_VERSION, params->major_ver,
+        EGL_CONTEXT_MINOR_VERSION, params->minor_ver, EGL_NONE,
+    };
+    return eglCreateContext(egl->display, egl->config,
+                            params->shared ? eglGetCurrentContext() : EGL_NO_CONTEXT, attrs);
+}
+
+static void virgl_destroy_context(void *cookie, virgl_renderer_gl_context context)
+{
+    struct virgl_egl *egl = cookie;
+    eglDestroyContext(egl->display, context);
+}
+
+static int virgl_make_current(void *cookie, int scanout, virgl_renderer_gl_context context)
+{
+    (void)scanout;
+    struct virgl_egl *egl = cookie;
+    EGLSurface surface = context ? egl->surface : EGL_NO_SURFACE;
+    return eglMakeCurrent(egl->display, surface, surface, context) ? 0 : -1;
+}
+
+static void virgl_write_fence(void *cookie, uint32_t fence)
+{
+    (void)cookie;
+    (void)fence;
+}
+
+static int probe_virgl(int socket, struct virgl_egl *egl)
+{
+    struct virgl_renderer_callbacks callbacks = {
+        .version = 1,
+        .write_fence = virgl_write_fence,
+        .create_gl_context = virgl_create_context,
+        .destroy_gl_context = virgl_destroy_context,
+        .make_current = virgl_make_current,
+    };
+    int error = virgl_renderer_init(egl, VIRGL_RENDERER_USE_GLES, &callbacks);
+    if (error != 0) {
+        LOG("VirGL initialization failed: %d", error);
+        return 1;
+    }
+
+    enum { context = 1, resource = 1, view = 2, color0 = 1 << 2 };
+    struct virgl_renderer_resource_create_args args = {
+        .handle = resource, .target = 2, /* PIPE_TEXTURE_2D in the VirGL wire protocol */
+        .format = VIRGL_FORMAT_R8G8B8A8_UNORM, .bind = VIRGL_BIND_RENDER_TARGET,
+        .width = BUFFER_SIZE, .height = BUFFER_SIZE, .depth = 1, .array_size = 1,
+    };
+    const char name[] = "Andromarchy presentation probe";
+    const uint32_t one = 0x3f800000; /* Float 1.0 in VirGL's clear command. */
+    uint32_t commands[] = {
+        VIRGL_CMD0(VIRGL_CCMD_CREATE_OBJECT, VIRGL_OBJECT_SURFACE, VIRGL_OBJ_SURFACE_SIZE),
+        view, resource, VIRGL_FORMAT_R8G8B8A8_UNORM, 0, 0,
+        VIRGL_CMD0(VIRGL_CCMD_SET_FRAMEBUFFER_STATE, 0, VIRGL_SET_FRAMEBUFFER_STATE_SIZE(1)),
+        1, 0, view,
+        VIRGL_CMD0(VIRGL_CCMD_CLEAR, 0, VIRGL_OBJ_CLEAR_SIZE),
+        color0, one, 0, one, one, 0, 0, 0,
+    };
+
+    int result = 1;
+    error = virgl_renderer_context_create(context, sizeof(name) - 1, name);
+    if (error == 0)
+        error = virgl_renderer_resource_create(&args, NULL, 0);
+    if (error == 0) {
+        virgl_renderer_ctx_attach_resource(context, resource);
+        error = virgl_renderer_submit_cmd(commands, context, sizeof(commands) / sizeof(commands[0]));
+    }
+    struct virgl_renderer_resource_info info = {0};
+    if (error == 0)
+        error = virgl_renderer_resource_get_info(resource, &info);
+    if (error == 0 && info.tex_id != 0 && info.width == BUFFER_SIZE && info.height == BUFFER_SIZE) {
+        LOG("VirGL command rendered to texture %u (%ux%u)", info.tex_id, info.width, info.height);
+        /* submit_cmd leaves its rendering context current, so this blit follows
+         * the VirGL clear in the same GPU command stream. */
+        result = probe_android_egl(socket, 0, 0, info.tex_id);
+    } else {
+        LOG("VirGL resource submission failed: %d, texture %u", error, info.tex_id);
+    }
+    virgl_renderer_cleanup(egl);
+    return result;
+}
+#endif
 
 static int run_probe(int socket, int receiver, int pattern)
 {
@@ -299,10 +407,19 @@ static int run_probe(int socket, int receiver, int pattern)
     image_storage = (PFNGLEGLIMAGETARGETRENDERBUFFERSTORAGEOESPROC)eglGetProcAddress("glEGLImageTargetRenderbufferStorageOES");
     int status = 1;
     if (create_sync && destroy_sync && wait_sync && duplicate_fence && create_image &&
-            destroy_image && native_client_buffer && image_storage)
-        status = probe_android_egl(socket, receiver, pattern);
-    else
+            destroy_image && native_client_buffer && image_storage) {
+#ifdef ANDROMARCHY_VIRGL_PROBE
+        if (!receiver) {
+            struct virgl_egl egl = { .display = d, .config = cfg, .surface = surface };
+            status = probe_virgl(socket, &egl);
+        } else
+#endif
+        {
+            status = probe_android_egl(socket, receiver, pattern, 0);
+        }
+    } else {
         fprintf(stderr, "Required EGL image or fence entry points are unavailable\n");
+    }
     eglMakeCurrent(d, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     eglDestroySurface(d, surface);
     eglDestroyContext(d, ctx);

@@ -27,6 +27,10 @@ adb logcat -s AndromarchyGpuProbe
 
 Check the two-color test window and a signalled present fence in the log.
 
+The optional VirGL mode sends a real VirGL clear command, obtains its renderer-owned GLES texture, and blits that texture into the Android hardware buffer. On the Tab S10 FE, the receiving GL context read the expected magenta pixel under Android user 10. The Surface Activity also displayed the magenta image and received a signalled present fence on that device. The probe supplies a test command stream. Hyprland has yet to send its own frames through this path.
+
+Build the VirGL mode by defining `ANDROMARCHY_VIRGL_PROBE`, adding the matching virglrenderer 1.3.0 source headers in `src/` and the generated `virgl-version.h` to the include path, and linking `-lvirglrenderer -lepoxy` from the Android VirGL bundle. Use `LD_LIBRARY_PATH` containing the installed app's native library directory for the standalone test. For the Surface Activity, link the probe with an explicit runpath to that directory so its child process can load the same libraries.
+
 ## Qualcomm dependencies
 
 The native launcher and legacy Termux scripts force KGSL, Freedreno or Zink over Turnip. The APK's display consumer uses private Android window functions and extracts the first gralloc FD as linear RGBA with no offset. Aquamarine imports those FDs, and Hyprland forces DMA-BUF support and synthetic DRM feedback. XWayland has KGSL glamor/DRI3 patches. Mesa is built from the pinned Android-container fork with Freedreno, Zink, VirGL and llvmpipe. Chromium has a KGSL render-node override and ioctl shim. Flatpak injects a KGSL Mesa and Turnip ICD. MediaCodec's termux-va bridge receives a KGSL allocator selection. Package protection and the session self-test reflect those choices.
