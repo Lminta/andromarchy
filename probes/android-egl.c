@@ -164,6 +164,41 @@ static int present_buffer(ANativeWindow *window, AHardwareBuffer *buffer, int fe
 }
 
 #else
+/* Model the VirGL handoff: the renderer owns a texture, and Android owns the
+ * presentation buffer. Copy between them on the GPU before exporting a fence. */
+static int render_and_blit(GLuint output, int pattern)
+{
+    GLuint fb, texture;
+    glGenFramebuffers(1, &fb);
+    glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, BUFFER_SIZE, BUFFER_SIZE);
+    glBindFramebuffer(GL_FRAMEBUFFER, fb);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+
+    int result = -1;
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
+        glClearColor(1, 0, 1, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        if (pattern) {
+            glEnable(GL_SCISSOR_TEST);
+            glScissor(0, 0, BUFFER_SIZE / 2, BUFFER_SIZE);
+            glClearColor(0, 1, 0, 1);
+            glClear(GL_COLOR_BUFFER_BIT);
+            glDisable(GL_SCISSOR_TEST);
+        }
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, output);
+        glBlitFramebuffer(0, 0, BUFFER_SIZE, BUFFER_SIZE,
+                          0, 0, BUFFER_SIZE, BUFFER_SIZE, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        if (glGetError() == GL_NO_ERROR)
+            result = 0;
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, output);
+    glDeleteFramebuffers(1, &fb);
+    glDeleteTextures(1, &texture);
+    return result;
+}
+
 static int probe_android_egl(int socket, int receiver, int pattern)
 {
     EGLDisplay display = eglGetCurrentDisplay();
@@ -205,16 +240,7 @@ static int probe_android_egl(int socket, int receiver, int pattern)
     if (complete != GL_FRAMEBUFFER_COMPLETE) {
         fprintf(stderr, "AHardwareBuffer framebuffer: 0x%x\n", complete);
     } else if (!receiver) {
-        glClearColor(1, 0, 1, 1);
-        glClear(GL_COLOR_BUFFER_BIT);
-        if (pattern) {
-            glEnable(GL_SCISSOR_TEST);
-            glScissor(0, 0, BUFFER_SIZE / 2, BUFFER_SIZE);
-            glClearColor(0, 1, 0, 1);
-            glClear(GL_COLOR_BUFFER_BIT);
-            glDisable(GL_SCISSOR_TEST);
-        }
-        if (glGetError() == GL_NO_ERROR)
+        if (render_and_blit(fb, pattern) == 0)
             result = send_buffer(display, socket, buffer);
         if (result != 0)
             LOG("Could not submit rendered buffer and fence: EGL 0x%x", eglGetError());
