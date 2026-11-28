@@ -159,6 +159,7 @@ install -m 755 $L/native/android-request.sh /usr/local/bin/android-request
 # First boot on the device (SessionService runs it: uid, machine-id, locale, setup form answers) and first session.
 install -m 755 $L/native/first-boot.sh /opt/lotfix/first-boot.sh
 install -m 755 $L/native/first-session.sh /opt/lotfix/first-session.sh
+install -m 755 $L/native/setup-software-store.sh /opt/lotfix/setup-software-store
 # Edit menu on a long touch press (the app writes to run/longpress).
 # No uwsm: "uwsm stop" (log out) -> a fresh session through the app.
 install -m 755 $L/native/uwsm-shim.sh /usr/local/bin/uwsm

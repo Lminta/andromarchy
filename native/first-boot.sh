@@ -16,6 +16,13 @@ if [[ -x /opt/lotfix/install-command-shims ]]; then
   /opt/lotfix/install-command-shims || exit 1
 fi
 
+if [[ -x /opt/lotfix/seed-iso-user && -f /opt/lotfix/omarchy-iso ]]; then
+  /opt/lotfix/seed-iso-user || echo "Omarchy user defaults will be retried on next startup" >&2
+fi
+if [[ -x /opt/lotfix/repair-mise-shims ]]; then
+  /opt/lotfix/repair-mise-shims || echo "Could not repair mise links" >&2
+fi
+
 # Language: glibc reads locales from LOCPATH directories (no locale-archive), one per locale. Compile Android's.
 loc=${LANG:-C.UTF-8}
 if [[ $loc != C.UTF-8 && ! -d /usr/lib/locale/$loc ]]; then

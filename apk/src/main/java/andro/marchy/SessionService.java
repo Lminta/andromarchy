@@ -122,7 +122,11 @@ public class SessionService extends Service {
         registerReceiver(battery, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
         startLocation(this);
         // Active network for the NetworkManager stand-in (android-nm): apps cannot see the interfaces.
-        getSystemService(ConnectivityManager.class).registerDefaultNetworkCallback(network);
+        runDir(this).mkdirs();
+        ConnectivityManager connectivity = getSystemService(ConnectivityManager.class);
+        Network active = connectivity.getActiveNetwork();
+        writeNetworkState(active == null ? null : connectivity.getNetworkCapabilities(active));
+        connectivity.registerDefaultNetworkCallback(network);
         // Requests from Linux for Android-only actions (Wi-Fi panel, launching Android apps).
         requests = new AndroidRequests(this, runDir(this));
         requests.startWatching();
@@ -303,19 +307,7 @@ public class SessionService extends Service {
 
         @Override
         public void onCapabilitiesChanged(Network n, NetworkCapabilities caps) {
-            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
-                int strength = 0;
-                String ssid = "";
-                if (caps.getTransportInfo() instanceof WifiInfo) {
-                    WifiInfo w = (WifiInfo) caps.getTransportInfo();
-                    strength = Math.max(0, Math.min(100, 2 * (w.getRssi() + 100))); // -100..-50 dBm -> 0..100
-                    ssid = w.getSSID().replace("\"", ""); // redacted without the location permission
-                    if (ssid.startsWith("<"))
-                        ssid = "";
-                }
-                writeState("network", "wifi " + strength + " " + ssid);
-            } else
-                writeState("network", "wired"); // mobile data, USB, Ethernet: Quickshell only knows wired
+            writeNetworkState(caps);
         }
 
         @Override
@@ -323,6 +315,26 @@ public class SessionService extends Service {
             writeState("network", "none");
         }
     };
+
+    private void writeNetworkState(NetworkCapabilities caps) {
+        if (caps == null) {
+            writeState("network", "none");
+        } else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+            int strength = 0;
+            String ssid = "";
+            if (caps.getTransportInfo() instanceof WifiInfo) {
+                WifiInfo w = (WifiInfo) caps.getTransportInfo();
+                strength = Math.max(0, Math.min(100, 2 * (w.getRssi() + 100)));
+                ssid = w.getSSID().replace("\"", "");
+                if (ssid.startsWith("<"))
+                    ssid = "";
+            }
+            writeState("network", "wifi " + strength + " " + ssid);
+        } else {
+            // Mobile data, USB and Ethernet share the guest's wired display.
+            writeState("network", "wired");
+        }
+    }
 
     /** Atomic write of one line to run/<name>: the reader never sees half a line. */
     private void writeState(String name, String line) {

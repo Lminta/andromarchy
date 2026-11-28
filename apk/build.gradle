@@ -130,6 +130,10 @@ def guestFixes = [
     "../native/andromarchy-update.sh": "usr/local/bin/andromarchy-update",
     "../native/install-command-shims.sh": "opt/lotfix/install-command-shims",
     "../native/first-boot.sh": "opt/lotfix/first-boot.sh",
+    "../native/first-session.sh": "opt/lotfix/first-session.sh",
+    "../native/setup-software-store.sh": "opt/lotfix/setup-software-store",
+    "../native/repair-mise-shims.py": "opt/lotfix/repair-mise-shims",
+    "../native/nm-online-android.sh": "usr/local/bin/nm-online",
     "../native/sudo-shim.sh": "usr/local/bin/sudo",
     "../native/pkexec-shim.sh": "usr/local/bin/pkexec",
     "../native/systemctl-wrapper.sh": "usr/local/bin/systemctl",
@@ -141,6 +145,7 @@ def guestFixes = [
 if (isoBundle) {
     guestFixes += [
         "../native/install-iso-guest.sh": "opt/lotfix/install-iso-guest",
+        "../native/seed-iso-user.sh": "opt/lotfix/seed-iso-user",
         "../native/repair-omarchy-guest.sh": "opt/lotfix/repair-omarchy-guest",
         "../native/patch-glibc-syscalls.py": "opt/lotfix/patch-glibc-syscalls.py",
         "../native/fix-abs-needed.sh": "opt/lotfix/fix-abs-needed.sh",

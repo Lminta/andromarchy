@@ -54,6 +54,43 @@ static int env_is(const char *name, const char *value)
     return v && strcmp(v, value) == 0;
 }
 
+// Mise's atomic downloads and metadata updates mix direct Linux path
+// operations with glibc calls. Give both kinds the same real private paths.
+static void configure_mise(const char *root, const char *home)
+{
+    char excluded[LIST_SZ];
+    snprintf(excluded, sizeof excluded, "%s", getenv("FAKECHROOT_EXCLUDE_PATH"));
+    static const struct {
+        const char *variable;
+        const char *subdirectory;
+    } directories[] = {
+        {"MISE_CACHE_DIR", ".cache/mise"},
+        {"MISE_DOWNLOADS_DIR", ".local/share/mise/downloads"},
+        {"MISE_INSTALLS_DIR", ".local/share/mise/installs"},
+        {"MISE_STATE_DIR", ".local/state/mise"},
+    };
+    for (size_t i = 0; i < sizeof directories / sizeof directories[0]; i++) {
+        char path[PATH_SZ];
+        int len = snprintf(path, sizeof path, "%s%s/%s", root, home, directories[i].subdirectory);
+        size_t used = strlen(excluded);
+        if (len < 0 || (size_t)len >= sizeof path || used + (size_t)len + 2 > sizeof excluded)
+            return;
+        excluded[used] = ':';
+        memcpy(excluded + used + 1, path, len + 1);
+        setenv(directories[i].variable, path, 0);
+        if (!strcmp(directories[i].variable, "MISE_INSTALLS_DIR"))
+            setenv("MISE_SYSTEM_INSTALLS_DIR", path, 0);
+    }
+    setenv("FAKECHROOT_EXCLUDE_PATH", excluded, 1);
+    const char *runtime = getenv("XDG_RUNTIME_DIR");
+    if (runtime && runtime[0] == '/') {
+        char path[PATH_SZ];
+        int len = snprintf(path, sizeof path, "%s/mise-tmp", runtime);
+        if (len > 0 && (size_t)len < sizeof path && (mkdir(path, 0700) == 0 || is_dir(path)))
+            setenv("MISE_TMP_DIR", path, 0);
+    }
+}
+
 // We never use /etc/ld.so.cache (ldconfig is a no-op here), so the absolute dirs listed in /etc/ld.so.conf.d/*.conf
 // (e.g. /usr/lib/libproxy for quickshell, RUNPATH dirs from setup-rootfs.sh) go on the search path explicitly.
 static void add_ld_conf_dirs(const char *R, char *libdirs, size_t len)
@@ -183,6 +220,13 @@ int main(int argc, char **argv)
     setenv("HOME", guest_home, 1);
     setenv("USER", username, 1);
     setenv("LOGNAME", username, 1);
+    char iso_marker[PATH_SZ];
+    snprintf(iso_marker, sizeof iso_marker, "%s/omarchy-iso", L);
+    if (access(iso_marker, F_OK) == 0) {
+        configure_mise(R, guest_home);
+        setf("PATH", "%s/.local/bin:/usr/local/bin:/usr/bin:%s/.local/share/mise/shims:/opt/lotfix/mise-shims",
+             guest_home, guest_home);
+    }
     setenv("SHELL", "/usr/bin/bash", 1); // Termux's own would leak in (terminals spawn $SHELL)
     setenv("TMPDIR", "/tmp", 1);
     unsetenv("PREFIX");

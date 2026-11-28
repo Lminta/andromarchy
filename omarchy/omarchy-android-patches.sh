@@ -42,6 +42,16 @@ if [ ! -f /opt/lotfix/omarchy-iso ] && [ -f "$O/bin/omarchy-update" ] &&
   sed -i --follow-symlinks '1a if [[ ${ANDROMARCHY:-} == 1 ]]; then exec /usr/local/bin/andromarchy-update "$@"; fi' "$O/bin/omarchy-update"
 fi
 
+# Omarchy can regenerate links during first-login provisioning or tool updates.
+if [[ -x /opt/lotfix/repair-mise-shims ]]; then
+  mise_setup="$O/install/user/mise.sh"
+  mise_repair='[[ ${ANDROMARCHY:-} != 1 ]] || /opt/lotfix/repair-mise-shims'
+  if [[ -f $mise_setup ]] && ! grep -Fxq "$mise_repair" "$mise_setup"; then
+    printf '\n%s\n' "$mise_repair" >> "$mise_setup"
+  fi
+  patch_command omarchy-update-mise 'if [[ ${ANDROMARCHY:-} == 1 ]]; then trap /opt/lotfix/repair-mise-shims EXIT; fi'
+fi
+
 # Keep the dependencies of the patched Aquamarine/Hyprland stack on compatible
 # ABIs. Revisit this set when rebuilding the compositor against newer libraries.
 if ! grep -Fxq "$abi_holds" /etc/pacman.conf; then
