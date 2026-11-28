@@ -8,6 +8,7 @@
 #include <android/log.h>
 #include <android/native_window.h>
 #include <android/surface_control.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <stdint.h>
 #include <stdbool.h>
@@ -19,6 +20,7 @@
 #include <unistd.h>
 #ifdef ANDROMARCHY_SURFACE_PROBE
 #include <android/native_window_jni.h>
+#include <dlfcn.h>
 #include <signal.h>
 #include <spawn.h>
 #include <sys/eventfd.h>
@@ -50,9 +52,8 @@ static PFNGLEGLIMAGETARGETRENDERBUFFERSTORAGEOESPROC image_storage;
 #endif
 
 /* The buffer handle and its sync file travel in separate SOCK_SEQPACKET messages. */
-static int transfer_fence(int socket, int fence)
+static int transfer_fence(int socket, int fence, char byte)
 {
-    char byte = 0;
     struct iovec iov = { .iov_base = &byte, .iov_len = sizeof(byte) };
     union {
         struct cmsghdr align;
@@ -126,7 +127,7 @@ static int accept_frame(const char *path)
 #ifndef ANDROMARCHY_SURFACE_PROBE
 static int wait_for_producer(EGLDisplay display, int socket)
 {
-    int fence = transfer_fence(socket, -1);
+    int fence = transfer_fence(socket, -1, 0);
     if (fence < 0)
         return -1;
 
@@ -162,7 +163,7 @@ static int send_buffer(EGLDisplay display, int socket, AHardwareBuffer *buffer)
 
     int result = AHardwareBuffer_sendHandleToUnixSocket(buffer, socket);
     if (result == 0)
-        result = transfer_fence(socket, fence);
+        result = transfer_fence(socket, fence, 0);
     close(fence);
     return result;
 }
@@ -202,8 +203,25 @@ static void on_stream_presented(void *context, ASurfaceTransactionStats *stats)
     close(completion);
 }
 
+typedef void (*set_buffer_with_release_fn)(ASurfaceTransaction *, ASurfaceControl *,
+                                           AHardwareBuffer *, int, void *,
+                                           ASurfaceTransaction_OnBufferRelease);
+
+static void on_buffer_released(void *context, int fence)
+{
+    int connection = (int)(intptr_t)context;
+    if (fence >= 0) {
+        transfer_fence(connection, fence, 1);
+        close(fence);
+    } else {
+        const char released = 1;
+        (void)send(connection, &released, sizeof(released), MSG_NOSIGNAL);
+    }
+    close(connection);
+}
+
 static int present_buffer(ANativeWindow *window, ASurfaceControl *layer,
-                          AHardwareBuffer *buffer, int fence, int completion)
+                          AHardwareBuffer *buffer, int fence, int completion, int connection)
 {
     AHardwareBuffer_Desc desc;
     AHardwareBuffer_describe(buffer, &desc);
@@ -220,7 +238,15 @@ static int present_buffer(ANativeWindow *window, ASurfaceControl *layer,
         return -1;
 
     /* SurfaceFlinger waits on the acquire fence and owns the FD. */
-    ASurfaceTransaction_setBuffer(transaction, layer, buffer, fence);
+    set_buffer_with_release_fn set_with_release = completion >= 0
+        ? (set_buffer_with_release_fn)dlsym(RTLD_DEFAULT, "ASurfaceTransaction_setBufferWithRelease")
+        : NULL;
+    int release_socket = set_with_release ? fcntl(connection, F_DUPFD_CLOEXEC, 0) : -1;
+    if (release_socket >= 0)
+        set_with_release(transaction, layer, buffer, fence, (void *)(intptr_t)release_socket,
+                         on_buffer_released);
+    else
+        ASurfaceTransaction_setBuffer(transaction, layer, buffer, fence);
     ASurfaceTransaction_setGeometry(transaction, layer, &source, &destination, 0);
     ASurfaceTransaction_setVisibility(transaction, layer, ASURFACE_TRANSACTION_VISIBILITY_SHOW);
     if (completion >= 0)
@@ -502,10 +528,10 @@ static int receive_on_layer(int socket, ANativeWindow *window, ASurfaceControl *
     if (AHardwareBuffer_recvHandleFromUnixSocket(socket, &buffer) != 0)
         return -1;
 
-    int fence = transfer_fence(socket, -1);
+    int fence = transfer_fence(socket, -1, 0);
     int result = -1;
     if (fence >= 0) {
-        result = present_buffer(window, layer, buffer, fence, completion);
+        result = present_buffer(window, layer, buffer, fence, completion, socket);
         if (result != 0)
             close(fence);
     }
@@ -524,7 +550,7 @@ static int receive_and_present(int socket, ANativeWindow *window)
 }
 
 JNIEXPORT jint JNICALL Java_andro_marchy_Native_nativeListenForGpuStream(
-        JNIEnv *env, jclass clazz, jobject surface, jstring socket_path, jobject stop)
+        JNIEnv *env, jclass clazz, jobject surface, jstring socket_path, jstring flag_path, jobject stop)
 {
     (void)clazz;
     jclass stop_class = (*env)->GetObjectClass(env, stop);
@@ -535,11 +561,17 @@ JNIEXPORT jint JNICALL Java_andro_marchy_Native_nativeListenForGpuStream(
     if (!window)
         return 1;
     const char *path = (*env)->GetStringUTFChars(env, socket_path, NULL);
-    ASurfaceControl *layer = path ? ASurfaceControl_createFromWindow(window, "Andromarchy VirGL stream") : NULL;
+    const char *flag = path ? (*env)->GetStringUTFChars(env, flag_path, NULL) : NULL;
+    ASurfaceControl *layer = flag ? ASurfaceControl_createFromWindow(window, "Andromarchy VirGL stream") : NULL;
     int listener = layer ? open_frame_socket(path) : -1;
     unsigned presented = 0;
     if (listener >= 0) {
-        while (!(*env)->CallBooleanMethod(env, stop, is_stopped)) {
+        char ready_path[256];
+        const char *name = strrchr(flag, '/');
+        int ready_length = name ? snprintf(ready_path, sizeof(ready_path), "%.*s/gpu-stream.ready",
+                                          (int)(name - flag), flag) : -1;
+        bool ready_allowed = ready_length > 0 && (size_t)ready_length < sizeof(ready_path);
+        while (!(*env)->CallBooleanMethod(env, stop, is_stopped) && access(flag, F_OK) == 0) {
             int connection = poll_frame(listener, 200);
             if (connection < 0)
                 continue;
@@ -561,9 +593,16 @@ JNIEXPORT jint JNICALL Java_andro_marchy_Native_nativeListenForGpuStream(
             if (!submitted || status != 1)
                 break; /* Removing the child layer reveals the software path. */
             ++presented;
+            if (presented == 1 && ready_allowed && !(*env)->CallBooleanMethod(env, stop, is_stopped)) {
+                int ready = open(ready_path, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+                if (ready >= 0)
+                    close(ready);
+            }
             if (presented == 1 || presented % 30 == 0)
                 LOG("VirGL stream presented %u frames", presented);
         }
+        if (ready_allowed)
+            unlink(ready_path);
         close(listener);
         unlink(path);
     }
@@ -576,6 +615,8 @@ JNIEXPORT jint JNICALL Java_andro_marchy_Native_nativeListenForGpuStream(
         }
         ASurfaceControl_release(layer);
     }
+    if (flag)
+        (*env)->ReleaseStringUTFChars(env, flag_path, flag);
     if (path)
         (*env)->ReleaseStringUTFChars(env, socket_path, path);
     ANativeWindow_release(window);

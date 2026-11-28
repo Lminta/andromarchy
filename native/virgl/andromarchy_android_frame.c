@@ -3,6 +3,11 @@
 #include <android/hardware_buffer.h>
 #include <epoxy/egl.h>
 #include <epoxy/gl.h>
+#include <errno.h>
+#include <poll.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
 #include <stddef.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -83,11 +88,101 @@ static int blit_to_buffer(GLuint source, GLsizei width, GLsizei height, AHardwar
     return fence;
 }
 
+/* The vtest server dispatches rendering commands on one thread. Keep at most
+ * three buffers in flight and drop a frame when Android has not released any. */
+struct frame_slot {
+    AHardwareBuffer *buffer;
+    int connection;
+    int release_fence;
+};
+
+static struct frame_slot pool[] = {
+    { .connection = -1, .release_fence = -1 }, { .connection = -1, .release_fence = -1 }, { .connection = -1, .release_fence = -1 },
+};
+
+static bool slot_available(struct frame_slot *slot)
+{
+    if (slot->connection >= 0) {
+        char released = 0;
+        struct iovec iov = { .iov_base = &released, .iov_len = sizeof(released) };
+        union {
+            struct cmsghdr align;
+            char data[CMSG_SPACE(sizeof(int))];
+        } control = {0};
+        struct msghdr message = {
+            .msg_iov = &iov, .msg_iovlen = 1,
+            .msg_control = control.data, .msg_controllen = sizeof(control.data),
+        };
+        ssize_t size = recvmsg(slot->connection, &message, MSG_DONTWAIT | MSG_CMSG_CLOEXEC);
+        if (size < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
+            return false;
+        close(slot->connection);
+        slot->connection = -1;
+
+        bool valid = size == sizeof(released) && released == 1 && !(message.msg_flags & MSG_CTRUNC);
+        struct cmsghdr *header = (size > 0) ? CMSG_FIRSTHDR(&message) : NULL;
+        if (header && header->cmsg_level == SOL_SOCKET && header->cmsg_type == SCM_RIGHTS &&
+                header->cmsg_len == CMSG_LEN(sizeof(int)))
+            memcpy(&slot->release_fence, CMSG_DATA(header), sizeof(int));
+        else if (header)
+            valid = false;
+
+        if (!valid) {
+            // A disconnected receiver has not granted permission to overwrite.
+            if (slot->release_fence >= 0) {
+                close(slot->release_fence);
+                slot->release_fence = -1;
+            }
+            AHardwareBuffer_release(slot->buffer);
+            slot->buffer = NULL;
+        }
+    }
+    if (slot->release_fence >= 0) {
+        struct pollfd fd = { .fd = slot->release_fence, .events = POLLIN };
+        int result = poll(&fd, 1, 0);
+        if (result == 0 || (result < 0 && errno == EINTR))
+            return false;
+        close(slot->release_fence);
+        slot->release_fence = -1;
+        if (result < 0 || !(fd.revents & POLLIN)) {
+            AHardwareBuffer_release(slot->buffer);
+            slot->buffer = NULL;
+        }
+    }
+    return true;
+}
+
+static struct frame_slot *find_slot(uint32_t width, uint32_t height)
+{
+    struct frame_slot *available = NULL;
+    for (size_t i = 0; i < sizeof(pool) / sizeof(pool[0]); ++i) {
+        struct frame_slot *slot = &pool[i];
+        if (!slot_available(slot))
+            continue;
+        if (!available)
+            available = slot;
+        if (slot->buffer) {
+            AHardwareBuffer_Desc desc;
+            AHardwareBuffer_describe(slot->buffer, &desc);
+            if (desc.width == width && desc.height == height)
+                return slot;
+        }
+    }
+    if (available && available->buffer) {
+        AHardwareBuffer_release(available->buffer);
+        available->buffer = NULL;
+    }
+    return available;
+}
+
 int andromarchy_send_virgl_frame(const char *path, GLuint source, GLsizei width, GLsizei height)
 {
     struct sockaddr_un address = { .sun_family = AF_UNIX };
     size_t length = strlen(path);
     if (width <= 0 || height <= 0 || length >= sizeof(address.sun_path))
+        return -1;
+    struct frame_slot *slot = find_slot(width, height);
+    if (!slot)
         return -1;
     memcpy(address.sun_path, path, length + 1);
     int socket_fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
@@ -103,18 +198,33 @@ int andromarchy_send_virgl_frame(const char *path, GLuint source, GLsizei width,
         .format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM,
         .usage = AHARDWAREBUFFER_USAGE_GPU_FRAMEBUFFER | AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE,
     };
-    AHardwareBuffer *buffer = NULL;
-    int result = AHardwareBuffer_allocate(&desc, &buffer);
-    if (result == 0) {
-        int fence = blit_to_buffer(source, width, height, buffer);
-        result = -1;
-        if (fence >= 0) {
-            if (AHardwareBuffer_sendHandleToUnixSocket(buffer, socket_fd) == 0)
-                result = send_fence(socket_fd, fence);
-            close(fence);
-        }
-        AHardwareBuffer_release(buffer);
+    bool reused = slot->buffer != NULL;
+    if (!reused && AHardwareBuffer_allocate(&desc, &slot->buffer) != 0) {
+        close(socket_fd);
+        return -1;
     }
+
+    int fence = blit_to_buffer(source, width, height, slot->buffer);
+    if (fence >= 0) {
+        // Track the connection as soon as the handle may have reached Android.
+        slot->connection = socket_fd;
+        int result = AHardwareBuffer_sendHandleToUnixSocket(slot->buffer, socket_fd);
+        if (result == 0)
+            result = send_fence(socket_fd, fence);
+        close(fence);
+        if (result == 0) {
+            static bool reported_reuse;
+            if (reused && !reported_reuse) {
+                reported_reuse = true;
+                fputs("Andromarchy frame: reused a released Android hardware buffer\n", stderr);
+            }
+            return 0;
+        }
+        slot->connection = -1;
+    }
+    // Partial sends and failed fences leave ownership uncertain. Retire the slot.
+    AHardwareBuffer_release(slot->buffer);
+    slot->buffer = NULL;
     close(socket_fd);
-    return result;
+    return -1;
 }

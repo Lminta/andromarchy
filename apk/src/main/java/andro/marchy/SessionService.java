@@ -305,6 +305,11 @@ public class SessionService extends Service {
         env.put("OMARCHY_PATH", "/usr/share/omarchy");
         String compositor = "export PATH=/usr/share/omarchy/bin:$PATH; exec /usr/bin/Hyprland";
         if (exportDesktopFrame) {
+            if (new File(run, "debug-virgl-direct").isFile()) {
+                File ready = new File(run, "gpu-stream.ready");
+                ready.delete();
+                env.put("ANDROMARCHY_VIRGL_READY_FILE", ready.getPath());
+            }
             compositor = "export PATH=/usr/share/omarchy/bin:$PATH; "
                     + "for i in $(seq 40); do [ -S \"$XDG_RUNTIME_DIR/virgl-test.sock\" ]"
                     + " && break; sleep 0.05; done; "

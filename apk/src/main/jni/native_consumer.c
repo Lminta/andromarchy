@@ -56,6 +56,8 @@ struct consumer_state {
     volatile bool need_reconnect;
 
     bool software;
+    char gpu_ready_path[256];
+    bool skipping_software_copy;
     int buf_count;
     void *software_pixels;
     size_t software_bytes;
@@ -88,6 +90,7 @@ static struct consumer_state g_state = {
  * (re)connect in do_connect(). Guarded by cfg_lock. */
 static pthread_mutex_t cfg_lock = PTHREAD_MUTEX_INITIALIZER;
 static char cfg_socket_path[256];
+static char cfg_gpu_ready_path[256];
 static bool cfg_software;
 static bool cfg_use_root = false;
 static bool cfg_use_compatible_bridge = false;
@@ -436,6 +439,7 @@ static int do_connect(struct consumer_state *s)
     memcpy(sock_path, cfg_socket_path, sizeof(sock_path));
     memcpy(helper_path, cfg_helper_path, sizeof(helper_path));
     memcpy(bridge_path, cfg_bridge_path, sizeof(bridge_path));
+    memcpy(s->gpu_ready_path, cfg_gpu_ready_path, sizeof(s->gpu_ready_path));
     pthread_mutex_unlock(&cfg_lock);
 
     if (use_compatible_bridge && !compatible_fd_available) {
@@ -632,6 +636,16 @@ static void present_software_frame(struct consumer_state *s)
     if (fence >= 0)
         close(fence);  // the producer's CPU readback completed before it signalled
 
+    if (s->gpu_ready_path[0]) {
+        bool ready = access(s->gpu_ready_path, F_OK) == 0;
+        if (ready != s->skipping_software_copy) {
+            s->skipping_software_copy = ready;
+            LOGI("VirGL desktop: software copy %s", ready ? "paused" : "resumed");
+        }
+        if (ready)
+            return;
+    }
+
     ANativeWindow_Buffer out;
     if (ANativeWindow_lock(s->window, &out, NULL) != 0)
         return;
@@ -733,7 +747,7 @@ static void copy_jstring(JNIEnv *env, jstring js, char *dst, size_t dstsz)
 JNIEXPORT void JNICALL
 Java_andro_marchy_Native_nativeConfigure(
     JNIEnv *env, jclass clazz, jstring socketPath, jboolean useRoot,
-    jstring helperPath, jstring bridgePath, jboolean software)
+    jstring helperPath, jstring bridgePath, jboolean software, jstring gpuReadyPath)
 {
     pthread_mutex_lock(&cfg_lock);
     char tmp[sizeof(cfg_socket_path)];
@@ -744,6 +758,7 @@ Java_andro_marchy_Native_nativeConfigure(
     cfg_software = (software == JNI_TRUE);
     copy_jstring(env, helperPath, cfg_helper_path, sizeof(cfg_helper_path));
     copy_jstring(env, bridgePath, cfg_bridge_path, sizeof(cfg_bridge_path));
+    copy_jstring(env, gpuReadyPath, cfg_gpu_ready_path, sizeof(cfg_gpu_ready_path));
     pthread_mutex_unlock(&cfg_lock);
 
     LOGI("configured: socket=%s root=%d helper=%s bridge=%s",

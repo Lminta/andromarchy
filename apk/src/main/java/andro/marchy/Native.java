@@ -15,7 +15,8 @@ public final class Native {
     private Native() {}
 
     public static native void nativeConfigure(String socketPath, boolean useRoot,
-                                              String helperPath, String bridgePath, boolean software);
+                                              String helperPath, String bridgePath, boolean software,
+                                              String gpuReadyPath);
     public static native void nativeSetCompatibleMode(boolean enabled);
     public static native void nativeSetCompatibleFd(int fd);
 
@@ -27,7 +28,7 @@ public final class Native {
     /** Debug APK only. Implemented by andromarchy_gpu_probe. */
     static native int nativeListenForGpuFrame(Surface surface, String socketPath);
     /** Debug APK only. The caller sets stop when the Surface is destroyed. */
-    static native int nativeListenForGpuStream(Surface surface, String socketPath, AtomicBoolean stop);
+    static native int nativeListenForGpuStream(Surface surface, String socketPath, String flagPath, AtomicBoolean stop);
     public static native void nativeStop();
     public static native void nativeSetCustomResolution(int width, int height);
     public static native void nativeSendTouch(int action, float x, float y, int pointerId);

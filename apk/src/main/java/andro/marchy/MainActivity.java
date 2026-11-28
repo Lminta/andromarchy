@@ -246,7 +246,9 @@ public class MainActivity extends Activity
         String helperPath = getApplicationInfo().nativeLibraryDir + "/libfdhelper.so";
         String bridgePath = getCacheDir().getAbsolutePath() + "/andromarchy_fdbridge.sock";
         Native.nativeSetCompatibleMode(BuildConfig.COMPATIBLE);
-        Native.nativeConfigure(sock, useRoot, helperPath, bridgePath, SessionService.softwareRendering(this));
+        String gpuReady = BuildConfig.DEBUG && new File(SessionService.runDir(this), "debug-virgl-direct").isFile()
+                ? new File(SessionService.runDir(this), "gpu-stream.ready").getPath() : null;
+        Native.nativeConfigure(sock, useRoot, helperPath, bridgePath, SessionService.softwareRendering(this), gpuReady);
         if (BuildConfig.COMPATIBLE)
             attachCompatibleFd();
         int customW = prefs.getInt("custom_width", 0);
@@ -1044,13 +1046,15 @@ public class MainActivity extends Activity
 
     @Override
     public void surfaceCreated(SurfaceHolder holder) {
-        if (BuildConfig.DEBUG && new File(SessionService.runDir(this), "debug-virgl-stream").isFile()) {
+        File streamFlag = new File(SessionService.runDir(this), "debug-virgl-stream");
+        if (BuildConfig.DEBUG && streamFlag.isFile()) {
             System.loadLibrary("andromarchy_gpu_probe");
             Surface surface = holder.getSurface();
             String path = new File(getFilesDir(), "gpu-frame-probe.sock").getPath();
             var stop = new java.util.concurrent.atomic.AtomicBoolean();
             gpuStreamStop = stop;
-            new Thread(() -> Native.nativeListenForGpuStream(surface, path, stop), "gpu-desktop-stream").start();
+            new Thread(() -> Native.nativeListenForGpuStream(surface, path, streamFlag.getPath(), stop),
+                    "gpu-desktop-stream").start();
             return;
         }
         if (BuildConfig.DEBUG && new File(SessionService.runDir(this), "debug-virgl-capture").delete()) {
