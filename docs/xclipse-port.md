@@ -43,6 +43,8 @@ For a compositor experiment, use a debug APK with the frame-export renderer and 
 
 Create `files/run/debug-virgl-capture` before opening the app to capture one GPU frame on the main desktop Surface. The debug build consumes the flag when the Surface is created. On the Tab S10 FE, a marked Hyprland build rendered a 1440×900 frame through VirGL, the Android renderer exported it, and SurfaceFlinger signalled the presentation fence. The captured frame remains above the regular desktop until the Surface closes. This test confirms a compositor frame reaches the Android display. It does not measure continuous presentation, input latency, or the cost of framebuffer readback.
 
+The compositor keeps VirGL scoped to its own rendering. Hyprland's normal app launcher restores llvmpipe for child processes, while `andromarchy-virgl` remains available for explicit per-app use. The Tab S10 FE produced a fresh Omarchy desktop-ready marker and a signalled 1440×900 present fence together after this change.
+
 ## Qualcomm dependencies
 
 The native launcher and legacy Termux scripts force KGSL, Freedreno or Zink over Turnip. The APK's display consumer uses private Android window functions and extracts the first gralloc FD as linear RGBA with no offset. Aquamarine imports those FDs, and Hyprland forces DMA-BUF support and synthetic DRM feedback. XWayland has KGSL glamor/DRI3 patches. Mesa is built from the pinned Android-container fork with Freedreno, Zink, VirGL and llvmpipe. Chromium has a KGSL render-node override and ioctl shim. Flatpak injects a KGSL Mesa and Turnip ICD. MediaCodec's termux-va bridge receives a KGSL allocator selection. Package protection and the session self-test reflect those choices.

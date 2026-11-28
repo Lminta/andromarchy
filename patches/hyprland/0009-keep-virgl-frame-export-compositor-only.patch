@@ -1,0 +1,19 @@
+diff --git i/src/config/supplementary/executor/Executor.cpp w/src/config/supplementary/executor/Executor.cpp
+index 5218c37..de1f7c3 100644
+--- i/src/config/supplementary/executor/Executor.cpp
++++ w/src/config/supplementary/executor/Executor.cpp
+@@ -189,6 +189,14 @@ std::optional<uint64_t> CExecutor::spawnRawProc(const std::string& args, PHLWORK
+         for (auto const& e : HLENV) {
+             setenv(e.first.c_str(), e.second.c_str(), 1);
+         }
++        // VirGL frame export is a compositor setting. Desktop apps retain the
++        // standard software renderer unless explicitly launched with VirGL.
++        if (getenv("ANDROMARCHY_VIRGL_FRAME_MARKER")) {
++            setenv("GALLIUM_DRIVER", "llvmpipe", 1);
++            unsetenv("VTEST_SOCKET_NAME");
++            unsetenv("ANDROMARCHY_VIRGL_FRAME_MARKER");
++        }
++
+         setenv("WAYLAND_DISPLAY", g_pCompositor->m_wlDisplaySocket.c_str(), 1);
+         if (!execRuleToken.empty())
+             setenv(Desktop::Rule::EXEC_RULE_ENV_NAME, execRuleToken.c_str(), true);
