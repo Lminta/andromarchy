@@ -49,12 +49,13 @@ meson setup "$work/epoxy" "$src/libepoxy" --cross-file "$work/android.ini" \
 ninja -C "$work/epoxy" install
 meson setup "$work/virgl" "$src" --cross-file "$work/android.ini" \
     --prefix "$stage" --libdir lib -Dvenus=false -Dplatforms=egl -Dbuildtype=release
-ninja -C "$work/virgl"
+# Install the targets to replace build-machine library paths with the APK runpath.
+ninja -C "$work/virgl" install
 
 lib=$output/jniLibs/arm64-v8a
 licenses=$output/assets/licenses/virglrenderer-android
-install -Dm755 "$work/virgl/vtest/virgl_test_server" "$lib/libvirglserver.so"
-install -m755 "$work/virgl/src/libvirglrenderer.so" "$stage/lib/libepoxy.so" "$lib/"
+install -Dm755 "$stage/bin/virgl_test_server" "$lib/libvirglserver.so"
+install -m755 "$stage/lib/libvirglrenderer.so" "$stage/lib/libepoxy.so" "$lib/"
 install -Dm644 "$src/COPYING" "$licenses/COPYING-virglrenderer"
 install -m644 "$src/libepoxy/COPYING" "$licenses/COPYING-libepoxy"
 install -m644 "$src/COPYING-gl4es" "$licenses/COPYING-gl4es"

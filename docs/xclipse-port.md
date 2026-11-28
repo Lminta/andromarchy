@@ -165,3 +165,5 @@ From the `apk/` directory, run the release build with absolute paths to the thre
 Gradle writes the signed APK to `apk/build/outputs/apk/release/Andromarchy-release.apk`.
 
 The signed 1.1.4 release candidate upgraded the existing 1.1.3 installation in place on Android user 10 of the Tab S10 FE. The existing Omarchy desktop appeared and Android confirmed VirGL presentations with the software copy paused.
+
+On the Android Studio API 37 x86-64 virtual device, the APK installed in a secondary user and the Arch shell and Git ran through Android's ARM64 translation layer. The rebuilt VirGL server loaded its APK libraries and opened its socket. The full Omarchy configuration still failed during Hyprland startup under translation, so desktop and GPU validation comes from the physical ARM64 tablet.
