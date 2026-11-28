@@ -5,61 +5,121 @@
 #include <GLES2/gl2ext.h>
 #include <android/hardware_buffer.h>
 #include <android/log.h>
-#include <errno.h>
-#include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "AndromarchyGpuProbe", __VA_ARGS__)
 
-static int probe_android_egl(void)
+static PFNEGLCREATESYNCKHRPROC create_sync;
+static PFNEGLDESTROYSYNCKHRPROC destroy_sync;
+static PFNEGLWAITSYNCKHRPROC wait_sync;
+static PFNEGLDUPNATIVEFENCEFDANDROIDPROC duplicate_fence;
+static PFNEGLCREATEIMAGEKHRPROC create_image;
+static PFNEGLDESTROYIMAGEKHRPROC destroy_image;
+static PFNEGLGETNATIVECLIENTBUFFERANDROIDPROC native_client_buffer;
+static PFNGLEGLIMAGETARGETRENDERBUFFERSTORAGEOESPROC image_storage;
+
+/* The buffer handle and its sync file travel in separate SOCK_SEQPACKET messages. */
+static int transfer_fence(int socket, int fence)
+{
+    char byte = 0;
+    struct iovec iov = { .iov_base = &byte, .iov_len = sizeof(byte) };
+    union {
+        struct cmsghdr align;
+        char data[CMSG_SPACE(sizeof(int))];
+    } control = {0};
+    struct msghdr msg = {
+        .msg_iov = &iov, .msg_iovlen = 1,
+        .msg_control = control.data, .msg_controllen = sizeof(control.data),
+    };
+    if (fence >= 0) {
+        struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg);
+        cmsg->cmsg_level = SOL_SOCKET;
+        cmsg->cmsg_type = SCM_RIGHTS;
+        cmsg->cmsg_len = CMSG_LEN(sizeof(fence));
+        memcpy(CMSG_DATA(cmsg), &fence, sizeof(fence));
+        return sendmsg(socket, &msg, MSG_NOSIGNAL) == sizeof(byte) ? 0 : -1;
+    }
+
+    if (recvmsg(socket, &msg, MSG_CMSG_CLOEXEC) != sizeof(byte))
+        return -1;
+    struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg);
+    if (!cmsg || cmsg->cmsg_level != SOL_SOCKET || cmsg->cmsg_type != SCM_RIGHTS ||
+            cmsg->cmsg_len != CMSG_LEN(sizeof(fence)))
+        return -1;
+    memcpy(&fence, CMSG_DATA(cmsg), sizeof(fence));
+    return fence;
+}
+
+static int wait_for_producer(EGLDisplay display, int socket)
+{
+    int fence = transfer_fence(socket, -1);
+    if (fence < 0)
+        return -1;
+
+    const EGLint attrs[] = { EGL_SYNC_NATIVE_FENCE_FD_ANDROID, fence, EGL_NONE };
+    EGLSyncKHR sync = create_sync(display, EGL_SYNC_NATIVE_FENCE_ANDROID, attrs);
+    if (sync == EGL_NO_SYNC_KHR) {
+        close(fence); /* EGL takes ownership only when creation succeeds. */
+        return -1;
+    }
+
+    EGLBoolean waited = wait_sync(display, sync, 0);
+    destroy_sync(display, sync);
+    return waited == EGL_TRUE ? 0 : -1;
+}
+
+static int send_buffer(EGLDisplay display, int socket, AHardwareBuffer *buffer)
+{
+    EGLSyncKHR sync = create_sync(display, EGL_SYNC_NATIVE_FENCE_ANDROID, NULL);
+    if (sync == EGL_NO_SYNC_KHR)
+        return -1;
+
+    glFlush();
+    int fence = duplicate_fence(display, sync);
+    destroy_sync(display, sync);
+    if (fence < 0)
+        return -1;
+
+    int result = AHardwareBuffer_sendHandleToUnixSocket(buffer, socket);
+    if (result == 0)
+        result = transfer_fence(socket, fence);
+    close(fence);
+    return result;
+}
+
+static int probe_android_egl(int socket, int receiver)
 {
     EGLDisplay display = eglGetCurrentDisplay();
-    if (display == EGL_NO_DISPLAY)
-        return 1;
 
     LOG("EGL vendor: %s", eglQueryString(display, EGL_VENDOR));
-    LOG("EGL extensions: %s", eglQueryString(display, EGL_EXTENSIONS));
     LOG("GL renderer: %s", glGetString(GL_RENDERER));
-    LOG("GL version: %s", glGetString(GL_VERSION));
-
-    PFNEGLGETNATIVECLIENTBUFFERANDROIDPROC native_client =
-        (PFNEGLGETNATIVECLIENTBUFFERANDROIDPROC)eglGetProcAddress("eglGetNativeClientBufferANDROID");
-    PFNEGLCREATEIMAGEKHRPROC create_image =
-        (PFNEGLCREATEIMAGEKHRPROC)eglGetProcAddress("eglCreateImageKHR");
-    PFNEGLDESTROYIMAGEKHRPROC destroy_image =
-        (PFNEGLDESTROYIMAGEKHRPROC)eglGetProcAddress("eglDestroyImageKHR");
-    PFNGLEGLIMAGETARGETRENDERBUFFERSTORAGEOESPROC image_storage =
-        (PFNGLEGLIMAGETARGETRENDERBUFFERSTORAGEOESPROC)eglGetProcAddress("glEGLImageTargetRenderbufferStorageOES");
-    if (!native_client || !create_image || !destroy_image || !image_storage)
-        return 2;
 
     const AHardwareBuffer_Desc desc = {
         .width = 64, .height = 64, .layers = 1,
         .format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM,
-        .usage = AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT | AHARDWAREBUFFER_USAGE_CPU_READ_RARELY,
+        .usage = AHARDWAREBUFFER_USAGE_GPU_FRAMEBUFFER | AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE,
     };
     AHardwareBuffer *buffer = NULL;
-    int status = AHardwareBuffer_allocate(&desc, &buffer);
-    LOG("AHardwareBuffer allocation: %d", status);
-    if (status != 0)
-        return 3;
-
-    EGLImageKHR image = create_image(display, EGL_NO_CONTEXT, EGL_NATIVE_BUFFER_ANDROID, native_client(buffer), NULL);
-    if (image == EGL_NO_IMAGE_KHR) {
-        LOG("AHardwareBuffer EGL image error: 0x%x", eglGetError());
-        AHardwareBuffer_release(buffer);
-        return 4;
+    int status = receiver ? AHardwareBuffer_recvHandleFromUnixSocket(socket, &buffer)
+                          : AHardwareBuffer_allocate(&desc, &buffer);
+    if (status != 0) {
+        fprintf(stderr, "AHardwareBuffer %s: %d\n", receiver ? "receive" : "allocate", status);
+        return 1;
     }
 
-    GLint old_draw, old_read, old_renderbuffer;
-    GLfloat old_clear[4];
-    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &old_draw);
-    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &old_read);
-    glGetIntegerv(GL_RENDERBUFFER_BINDING, &old_renderbuffer);
-    glGetFloatv(GL_COLOR_CLEAR_VALUE, old_clear);
+    EGLImageKHR image = create_image(display, EGL_NO_CONTEXT, EGL_NATIVE_BUFFER_ANDROID,
+                                          native_client_buffer(buffer), NULL);
+    if (image == EGL_NO_IMAGE_KHR) {
+        fprintf(stderr, "AHardwareBuffer EGL image: 0x%x\n", eglGetError());
+        AHardwareBuffer_release(buffer);
+        return 1;
+    }
+
     GLuint fb, rb;
     glGenFramebuffers(1, &fb);
     glGenRenderbuffers(1, &rb);
@@ -68,29 +128,28 @@ static int probe_android_egl(void)
     image_storage(GL_RENDERBUFFER, image);
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, rb);
 
+    int result = 1;
     GLenum complete = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-    int result = 5;
-    if (complete == GL_FRAMEBUFFER_COMPLETE) {
+    if (complete != GL_FRAMEBUFFER_COMPLETE) {
+        fprintf(stderr, "AHardwareBuffer framebuffer: 0x%x\n", complete);
+    } else if (!receiver) {
         glClearColor(1, 0, 1, 1);
         glClear(GL_COLOR_BUFFER_BIT);
-        glFinish();
-        void *pixels = NULL;
-        status = AHardwareBuffer_lock(buffer, AHARDWAREBUFFER_USAGE_CPU_READ_RARELY, -1, NULL, &pixels);
-        LOG("AHardwareBuffer CPU read lock: %d", status);
-        if (status == 0) {
-            const uint8_t *rgba = pixels;
-            LOG("AHardwareBuffer RGBA: %u %u %u %u", rgba[0], rgba[1], rgba[2], rgba[3]);
-            result = rgba[0] == 255 && rgba[1] == 0 && rgba[2] == 255 && rgba[3] == 255 ? 0 : 6;
-            AHardwareBuffer_unlock(buffer, NULL);
-        }
+        if (glGetError() == GL_NO_ERROR && send_buffer(display, socket, buffer) == 0)
+            result = 0;
+        else
+            fprintf(stderr, "Could not send rendered buffer and fence\n");
+    } else if (wait_for_producer(display, socket) == 0) {
+        uint8_t rgba[4] = {0};
+        glReadPixels(32, 32, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+        printf("Received GPU buffer RGBA: %u %u %u %u\n", rgba[0], rgba[1], rgba[2], rgba[3]);
+        if (glGetError() == GL_NO_ERROR &&
+                rgba[0] == 255 && rgba[1] == 0 && rgba[2] == 255 && rgba[3] == 255)
+            result = 0;
     } else {
-        LOG("AHardwareBuffer framebuffer status: 0x%x, GL error: 0x%x", complete, glGetError());
+        fprintf(stderr, "Could not wait for the producer fence\n");
     }
 
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, old_draw);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, old_read);
-    glBindRenderbuffer(GL_RENDERBUFFER, old_renderbuffer);
-    glClearColor(old_clear[0], old_clear[1], old_clear[2], old_clear[3]);
     glDeleteFramebuffers(1, &fb);
     glDeleteRenderbuffers(1, &rb);
     destroy_image(display, image);
@@ -98,16 +157,8 @@ static int probe_android_egl(void)
     return result;
 }
 
-int main(void)
+static int run_probe(int socket, int receiver)
 {
-    const char *paths[] = {"/dev/dri/renderD128", "/dev/dri/renderD129", "/dev/dma_heap/system", "/dev/kgsl-3d0"};
-    for (unsigned i = 0; i < sizeof(paths) / sizeof(*paths); ++i) {
-        int fd = open(paths[i], O_RDWR | O_CLOEXEC);
-        printf("%s: %s\n", paths[i], fd >= 0 ? "opened" : strerror(errno));
-        if (fd >= 0)
-            close(fd);
-    }
-
     EGLDisplay d = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     if (d == EGL_NO_DISPLAY || !eglInitialize(d, NULL, NULL)) {
         fprintf(stderr, "eglInitialize: 0x%x\n", eglGetError());
@@ -126,11 +177,56 @@ int main(void)
         fprintf(stderr, "EGL context setup: 0x%x\n", eglGetError());
         return 3;
     }
-    int status = probe_android_egl();
-    printf("AHardwareBuffer render probe: %d\n", status);
+    create_sync = (PFNEGLCREATESYNCKHRPROC)eglGetProcAddress("eglCreateSyncKHR");
+    destroy_sync = (PFNEGLDESTROYSYNCKHRPROC)eglGetProcAddress("eglDestroySyncKHR");
+    wait_sync = (PFNEGLWAITSYNCKHRPROC)eglGetProcAddress("eglWaitSyncKHR");
+    duplicate_fence = (PFNEGLDUPNATIVEFENCEFDANDROIDPROC)eglGetProcAddress("eglDupNativeFenceFDANDROID");
+    create_image = (PFNEGLCREATEIMAGEKHRPROC)eglGetProcAddress("eglCreateImageKHR");
+    destroy_image = (PFNEGLDESTROYIMAGEKHRPROC)eglGetProcAddress("eglDestroyImageKHR");
+    native_client_buffer = (PFNEGLGETNATIVECLIENTBUFFERANDROIDPROC)eglGetProcAddress("eglGetNativeClientBufferANDROID");
+    image_storage = (PFNGLEGLIMAGETARGETRENDERBUFFERSTORAGEOESPROC)eglGetProcAddress("glEGLImageTargetRenderbufferStorageOES");
+    int status = 1;
+    if (create_sync && destroy_sync && wait_sync && duplicate_fence && create_image &&
+            destroy_image && native_client_buffer && image_storage)
+        status = probe_android_egl(socket, receiver);
+    else
+        fprintf(stderr, "Required EGL image or fence entry points are unavailable\n");
     eglMakeCurrent(d, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     eglDestroySurface(d, surface);
     eglDestroyContext(d, ctx);
     eglTerminate(d);
     return status;
+}
+
+int main(void)
+{
+    int sockets[2];
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sockets) != 0) {
+        perror("socketpair");
+        return 1;
+    }
+
+    /* Fork before either process initializes the Android graphics driver. */
+    pid_t producer = fork();
+    if (producer < 0) {
+        perror("fork");
+        return 1;
+    }
+
+    alarm(15);
+    if (producer == 0) {
+        close(sockets[0]);
+        int result = run_probe(sockets[1], 0);
+        close(sockets[1]);
+        _exit(result);
+    }
+
+    close(sockets[1]);
+    int result = run_probe(sockets[0], 1);
+    close(sockets[0]);
+    int status;
+    if (waitpid(producer, &status, 0) != producer || !WIFEXITED(status) || WEXITSTATUS(status) != 0)
+        result = 1;
+    printf("Cross-process Android GPU buffer probe: %s\n", result == 0 ? "passed" : "failed");
+    return result;
 }
