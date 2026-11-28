@@ -27,17 +27,17 @@ adb logcat -s AndromarchyGpuProbe
 
 Check the two-color test window and a signalled present fence in the log.
 
-The optional VirGL mode sends a real VirGL clear command, obtains its renderer-owned GLES texture, and blits that texture into the Android hardware buffer. On the Tab S10 FE, the receiving GL context read the expected magenta pixel under Android user 10. The Surface Activity also displayed the magenta image and received a signalled present fence on that device. The probe supplies a test command stream. Hyprland has yet to send its own frames through this path.
+The optional VirGL mode sends a real VirGL clear command, obtains its renderer-owned GLES texture, and blits that texture into the Android hardware buffer. On the Tab S10 FE, the receiving GL context read the expected magenta pixel under Android user 10. The Surface Activity also displayed the magenta image and received a signalled present fence on that device. This probe supplies a synthetic command stream.
 
 Build the VirGL mode by defining `ANDROMARCHY_VIRGL_PROBE`, adding the matching virglrenderer 1.3.0 source headers in `src/` and the generated `virgl-version.h` to the include path, and linking `-lvirglrenderer -lepoxy` from the Android VirGL bundle. Use `LD_LIBRARY_PATH` containing the installed app's native library directory for the standalone test. For the Surface Activity, link the probe with an explicit runpath to that directory so its child process can load the same libraries.
 
-Stock Mesa in the Arch guest forwarded a `GL_KHR_debug` marker to Android VirGL on the Tab S10 FE. With the renderer [frame marker patch](../patches/virglrenderer/0001-identify-marked-compositor-target.patch) applied after the pinned Termux patches, the Android renderer identified the marked guest test framebuffer and its color texture at 64×64. The [Hyprland marker patch](../patches/hyprland/0008-mark-virgl-output-frames.patch) emits the same marker immediately after the final desktop draw when `ANDROMARCHY_VIRGL_FRAME_MARKER` is set. The Hyprland patch still needs an on-device test with the compositor itself.
+Stock Mesa in the Arch guest forwarded a `GL_KHR_debug` marker to Android VirGL on the Tab S10 FE. With the renderer [frame marker patch](../patches/virglrenderer/0001-identify-marked-compositor-target.patch) applied after the pinned Termux patches, the Android renderer identified the marked guest test framebuffer and its color texture at 64×64. The [Hyprland marker patch](../patches/hyprland/0008-mark-virgl-output-frames.patch) emits the same marker immediately after the final desktop draw when `ANDROMARCHY_VIRGL_FRAME_MARKER` is set.
 
-The [frame export patch](../patches/virglrenderer/0002-send-marked-frames-to-android.patch) uses the active host framebuffer as the source of a GPU blit into an AHardwareBuffer, then sends the buffer and fence together. Apply it after the renderer marker patch and copy the [Android exporter sources](../native/virgl/) into virglrenderer's `src/vrend/` before building. Start the renderer with `ANDROMARCHY_VIRGL_FRAME_MARKER=1` and set `ANDROMARCHY_VIRGL_FRAME_SOCKET` to the app-private destination socket. This renderer remains an experimental build separate from the bundled default.
+The [frame export patch](../patches/virglrenderer/0002-send-marked-frames-to-android.patch) uses the active host framebuffer as the source of a GPU blit into an AHardwareBuffer, then sends the buffer and fence together. Apply it after the renderer marker patch and copy the [Android exporter sources](../native/virgl/) into virglrenderer's `src/vrend/` before building. Start the renderer with `ANDROMARCHY_VIRGL_FRAME_MARKER=1` and set `ANDROMARCHY_VIRGL_FRAME_SOCKET` to the app-private destination socket.
 
 On a Linux x86-64 build host with Meson, Ninja, pkg-config and PyYAML, [build-virgl-frame-export.sh](../build/build-virgl-frame-export.sh) prepares an APK-compatible bundle. Its first argument is the VirGL 1.3.0 source tree prepared with the pinned Termux Android patches, libepoxy 1.5.10 in `libepoxy/`, and the recipe's `COPYING-gl4es` in the root. Pass the Android NDK as the second argument and the output bundle directory as the third. Use that bundle with `-PandromarchyVirglBundle` for an experimental APK. This build enables GLES VirGL and omits Venus.
 
-On the Tab S10 FE, an Arch guest EGL client cleared a real VirGL framebuffer and sent the marker using the system Mesa. The patched Android renderer sent the resulting 64×64 buffer, and a separate Android EGL process using `gpu-buffer-probe --receive-frame SOCKET` imported it and verified RGBA `255 0 255 255` after waiting on the fence. The debug Activity also accepts an external frame with `--ez external_frame true`, using the app-private `files/gpu-frame-probe.sock`. This path currently tests one frame. Continuous desktop presentation needs release-fence handling and buffer reuse.
+On the Tab S10 FE, an Arch guest EGL client cleared a real VirGL framebuffer and sent the marker using the system Mesa. The patched Android renderer sent the resulting 64×64 buffer, and a separate Android EGL process using `gpu-buffer-probe --receive-frame SOCKET` imported it and verified RGBA `255 0 255 255` after waiting on the fence. The debug Activity also accepts an external frame with `--ez external_frame true`, using the app-private `files/gpu-frame-probe.sock`. This debug Activity tests a single frame.
 
 For a compositor experiment, use a debug APK with the frame-export renderer and Hyprland built with the frame marker patch. Create the private flag file `files/run/debug-virgl-frames` with `run-as` before starting a fresh session on a device that uses software presentation by default. The debug session tries VirGL for Hyprland, and if it exits, starts the regular software compositor. This setting keeps the ordinary display path attached during frame export, so it cannot be used to measure the latency of a readback-free desktop yet.
 
@@ -96,9 +96,9 @@ On Android user 0, a touchscreen tap switched Omarchy workspaces, and Android ke
 
 `build/prepare-virgl-android.sh` fetches and verifies the pinned ARM64 Bionic Termux package. Use the printed `-PandromarchyVirglBundle=…` option when building the APK. The bundle includes upstream license notices and links to the source recipe. On devices using shared-memory presentation, the app starts the packaged server in its own sandbox with a private Unix socket. The **Force software rendering** setting disables the server on restart.
 
-In the guest, run `andromarchy-virgl PROGRAM [ARGS...]` to opt in. The desktop compositor continues to use llvmpipe. Use the regular application launcher for software rendering.
+In the guest, run `andromarchy-virgl PROGRAM [ARGS...]` to opt in. The app-only VirGL bundle uses llvmpipe for the desktop compositor. Use the regular application launcher for software rendering.
 
-On the Tab S10 FE the guest reported `virgl (ANGLE ((Samsung Xclipse 540) on Vulkan 1.3.279))` and OpenGL ES 3.1. A glibc GLES program cleared an EGL pbuffer to magenta and read back RGBA 255, 0, 255, 255. A separate SDL Wayland client displayed the same color and completed 180 buffer swaps against the packaged server. Guest Vulkan and hardware-accelerated Hyprland remain unverified.
+On the Tab S10 FE the guest reported `virgl (ANGLE ((Samsung Xclipse 540) on Vulkan 1.3.279))` and OpenGL ES 3.1. A glibc GLES program cleared an EGL pbuffer to magenta and read back RGBA 255, 0, 255, 255. A separate SDL Wayland client displayed the same color and completed 180 buffer swaps against the packaged server. Guest Vulkan acceleration remains unverified.
 
 ## Desktop frame rate
 
@@ -147,3 +147,21 @@ After bootstrap, `omarchy update` uses the ISO's stable Omarchy and Arch Linux A
 The extraction bundle uses pinned Alpine ARM64 packages. The package list and hashes are in [alpine-arm64.sha256](../build/iso/alpine-arm64.sha256). [Alpine package recipes and source references](https://gitlab.alpinelinux.org/alpine/aports)
 
 On Android user 10 of the Tab S10 FE, the APK downloaded and verified the official 4.5.0 ISO. The transfer resumed after both an app restart and an APK upgrade. A retry reused the completed ISO, and the guest booted Hyprland with the selected account, timezone and Git identity. Omarchy's updater completed an 18-package upgrade. Reinstalling the signed Omarchy package triggered the repair hook and preserved the user's configuration. The ISO settings were also tested with a disposable cache entry.
+
+## Portable GPU release build
+
+Prepare the [ISO installer bundle](#official-iso-installer), build the guest graphics overlay with all the Hyprland and Aquamarine patches, and build the frame-export bundle with [build-virgl-frame-export.sh](../build/build-virgl-frame-export.sh). Set `ANDROMARCHY_SIGNING` to a local properties file with `storePath`, `storePassword`, `keyAlias` and `keyPassword`. Reuse the signing key from the installed APK to allow in-place upgrades.
+
+From the `apk/` directory, run the release build with absolute paths to the three bundles.
+
+```sh
+./gradlew assembleRelease \
+  -PandromarchyIsoBundle=/path/to/iso-bundle \
+  -PandromarchyGuestGraphics=/path/to/patched-graphics \
+  -PandromarchyVirglBundle=/path/to/virgl-frame-export \
+  -PandromarchyVirglDesktop=true
+```
+
+Gradle writes the signed APK to `apk/build/outputs/apk/release/Andromarchy-release.apk`.
+
+The signed 1.1.4 release candidate upgraded the existing 1.1.3 installation in place on Android user 10 of the Tab S10 FE. The existing Omarchy desktop appeared and Android confirmed VirGL presentations with the software copy paused.

@@ -9,7 +9,7 @@
   <img src="docs/images/andromarchy-wordmark.png" alt="ANDROMARCHY" width="285">
 </p>
 
-**[Download the 1.1.3 APK](https://github.com/Lminta/andromarchy_Xclipse/releases/download/v1.1.3/Andromarchy-1.1.3.apk)** ·
+**[Download the published 1.1.3 APK](https://github.com/Lminta/andromarchy_Xclipse/releases/download/v1.1.3/Andromarchy-1.1.3.apk)** ·
 [Release notes](https://github.com/Lminta/andromarchy_Xclipse/releases/tag/v1.1.3) ·
 [Getting started](#getting-started)
 
@@ -35,7 +35,18 @@ the Android notification.
 4. Once the desktop opens, update the installed guest with `omarchy update`. Its Linux files and preferences
    persist across ordinary app and guest package updates. Clearing Android app storage removes the guest and the ISO cache.
 
-To build from source, follow the [ISO-enabled APK build instructions](docs/xclipse-port.md#official-iso-installer).
+## Portable graphics in 1.1.4
+
+The 1.1.4 release candidate adds automatic VirGL acceleration for the Hyprland desktop on Android 16. The
+Galaxy Tab S10 FE with Xclipse 540 is the tested target. Compatible Adreno devices keep the KGSL path, and a
+software display path remains available. Other GPUs still need device testing.
+
+Hyprland switches to direct Android GPU presentation after the first confirmed frame. If VirGL stops presenting
+while Hyprland continues drawing, the app resumes the shared-memory display path. To use software rendering from
+startup, go to **Andromarchy Settings → Connection**, enable **Force software rendering**, and restart the app.
+
+The published 1.1.3 build uses software composition on Xclipse. Both versions can accelerate supported Linux
+OpenGL apps when launched with `andromarchy-virgl PROGRAM`. [Graphics notes and build instructions](docs/xclipse-port.md#portable-gpu-release-build)
 
 ## How it works
 
@@ -46,11 +57,10 @@ To build from source, follow the [ISO-enabled APK build instructions](docs/xclip
   them a Linux filesystem view inside the app’s private files. `fakeroot` lets package tools and `sudo` perform
   guest administration under the Android app UID. Each Android user has its own app data. Linux apps, including
   Flatpak apps, share the Android app’s access.
-- **Display and graphics.** Hyprland uses a patched Aquamarine backend that passes frames to the Android app for
-  display. On Xclipse, Mesa **llvmpipe** renders the desktop in software. Builds with **VirGL** can accelerate
-  supported Linux OpenGL apps through Android’s EGL/GLES stack. Launch one with `andromarchy-virgl PROGRAM`.
-  The Xclipse compositor stays on llvmpipe, and Vulkan inside the guest remains unverified. Compatible Adreno
-  builds can use KGSL. [Graphics notes and benchmarks](docs/xclipse-port.md#optional-virgl-for-linux-applications)
+- **Display and graphics.** Hyprland uses a patched Aquamarine backend. Mesa llvmpipe renders software sessions,
+  and those frames reach the Android app through shared memory. In a portable GPU session, VirGL renders
+  through Android EGL/GLES and passes Android hardware buffers and their fences to SurfaceFlinger.
+  [Graphics notes and benchmarks](docs/xclipse-port.md#optional-virgl-for-linux-applications)
 - **Guest updates.** Omarchy and Pacman update the guest from their signed repositories. Package holds preserve the
   patched graphics stack, and package hooks and app startup reapply the managed compatibility files.
 
