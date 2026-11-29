@@ -36,8 +36,8 @@ android {
         // Gradle warning; Android installs and runs such apps.
         minSdk = 30
         targetSdk = 28
-        versionCode = 9
-        versionName = "1.1.4"
+        versionCode = 10
+        versionName = "1.1.5"
         manifestPlaceholders = [appLabel: isolatedInstall ? "Andromarchy Setup Test" : "Andromarchy"]
         buildConfigField "String", "ROOTFS_URL", groovy.json.JsonOutput.toJson(rootfsUrl)
         buildConfigField "boolean", "ISO_INSTALLER", isoBundle ? "true" : "false"

@@ -9,8 +9,8 @@
   <img src="docs/images/andromarchy-wordmark.png" alt="ANDROMARCHY" width="285">
 </p>
 
-**[Download the 1.1.4 ARM64 APK](https://github.com/Lminta/andromarchy/releases/download/v1.1.4/Andromarchy-1.1.4.apk)** ·
-[Release notes](https://github.com/Lminta/andromarchy/releases/tag/v1.1.4) ·
+**[Download the 1.1.5 ARM64 APK](https://github.com/Lminta/andromarchy/releases/download/v1.1.5/Andromarchy-1.1.5.apk)** ·
+[Release notes](https://github.com/Lminta/andromarchy/releases/tag/v1.1.5) ·
 [Getting started](#getting-started)
 
 Andromarchy runs **Omarchy**, an Arch Linux ARM desktop with the Hyprland Wayland compositor, inside an app
@@ -18,7 +18,7 @@ for ARM64 Android devices. It runs in Android’s app sandbox and requires no ro
 custom kernel, or virtual machine.
 
 **Verified on the Samsung Galaxy Tab S10 FE** with Exynos 1580 and Xclipse 540, running stock One UI in a
-secondary Android user. Compatibility with other devices is unverified for 1.1.4. [Port notes and test results](docs/xclipse-port.md)
+secondary Android user. [Port notes and test results](docs/xclipse-port.md)
 
 You can use a Linux terminal, Git, and other ARM64 Linux apps alongside Android. Andromarchy forwards touch,
 mouse, keyboard, and clipboard input to the desktop. A connected hardware keyboard suppresses the automatic
@@ -36,17 +36,30 @@ the Android notification.
 4. Once the desktop opens, update the installed guest with `omarchy update`. Its Linux files and preferences
    persist across ordinary app and guest package updates. Clearing Android app storage removes the guest and the ISO cache.
 
-## Portable graphics in 1.1.4
+## Portable graphics
 
-The 1.1.4 release adds automatic VirGL acceleration for the Hyprland desktop on compatible devices running
+Automatic VirGL acceleration for the Hyprland desktop is available on compatible devices running
 Android 16 or later. It retains the original Qualcomm Adreno KGSL backend and a software rendering path.
 
 Hyprland switches to direct Android GPU presentation after the first confirmed frame. If VirGL stops presenting
 while Hyprland continues drawing, the app resumes the shared-memory display path. To use software rendering from
 startup, go to **Andromarchy Settings → Connection**, enable **Force software rendering**, and restart the app.
 
-Both versions can accelerate supported Linux OpenGL apps when launched with `andromarchy-virgl PROGRAM`.
+Supported Linux OpenGL apps can use GPU acceleration when launched with `andromarchy-virgl PROGRAM`.
 The 1.1.3 APK remains available for software composition on Xclipse. [Graphics notes and build instructions](docs/xclipse-port.md#portable-gpu-release-build) · [1.1.3 release](https://github.com/Lminta/andromarchy/releases/tag/v1.1.3)
+
+## Synthetic performance tests
+
+On the Tab S10 FE at 1440×900 (Performance mode) and 90 Hz, 1.1.5 presents the next VirGL frame as soon as Android commits the preceding one. It also reuses GPU buffer imports. Both builds used the same resolution and pixel format.
+
+| Metric | 1.1.4 | 1.1.5 |
+| --- | ---: | ---: |
+| Presented FPS under load | 45.1 | 89.9 |
+| p95 frame interval under load | 22.4 ms | 11.2 ms |
+| Median key-to-visible latency | 71.6 ms | 35.9 ms |
+| p95 key-to-visible latency | 83.4 ms | 41.2 ms |
+
+The FPS test used an animated Wayland window and two guest CPU workers. The separate latency test measured 20 injected keypresses per build through Android’s virtual display capture. One run immediately after startup still had a 255 ms frame gap before settling near 90 FPS. [Full results and reproducible test steps](docs/xclipse-port.md#repeatable-performance-comparison)
 
 ## How it works
 

@@ -124,6 +124,58 @@ Experimental partial GL readback had little effect at native resolution. Startin
 
 A temporary timing build at 2304×1440 measured about 42–45 ms in Hyprland's draw and compositing calls and about 5 ms in GL readback after warm-up. Android spent about 3–4 ms locking, copying and posting each frame. Overlapping the Android post with the next draw produced no gain. Limiting llvmpipe to two, four or six workers also provided no improvement over Mesa's default for this workload. A prototype bypassing Hyprland's intermediate framebuffer improved one llvmpipe sample. The version that retained the necessary color-management checks did not repeat that gain.
 
+### Repeatable performance comparison
+
+Compare builds on the same tablet, at the same desktop resolution and refresh rate, with the same compositor and client renderers. Use the same guest background task if testing with concurrent load. Record the renderers, workload, and any thermal throttling. Repeat each run at least three times.
+
+1. Copy `probes/wayland-fps.c` into the guest and build it with `cc wayland-fps.c -lSDL2 -lGLESv2 -o wayland-fps`. The old 960×540 animation is the default workload. The third argument sets the measured seconds after the three-second warm-up.
+2. On the host, run `adb shell dumpsys SurfaceFlinger --list` and copy the full name of Andromarchy's active desktop layer. For a line such as `RequestedLayerState{Andromarchy VirGL stream#12345 parentId=12344}`, use `Andromarchy VirGL stream#12345`. Start `python3 probes/android-display-fps.py capture "$layer" presents.txt --seconds 30`.
+3. In the guest, start `SDL_VIDEODRIVER=wayland ./wayland-fps 960 540 15 > probe.log`. On the host, run `python3 probes/android-display-fps.py report presents.txt probe.log` after copying the guest log back. It reports presented FPS and p95, p99 and worst frame interval inside the measured window. Capture must cover the full window. Repeat the sample if the layer is recreated or the desktop switches renderer. A layer that exposes no `--latency` history needs a display trace or external video to measure output.
+
+#### Injected key to Android capture
+
+Run this separately from the FPS measurement because recording the Android display adds work. Use a fresh, focused instance of `SDL_VIDEODRIVER=wayland ./wayland-fps 960 540 60` for each sample. Keep the same guest load, capture size, and display orientation across builds. The host needs a JDK, Android SDK Platform 36 and Build Tools 36.0.0, ADB, Python, and FFmpeg.
+
+```sh
+work=$(mktemp -d)
+sdk=${ANDROID_SDK_ROOT:-$ANDROID_HOME}
+javac --release 8 -classpath "$sdk/platforms/android-36/android.jar" \
+  -d "$work" probes/AndromarchyInjectSpace.java
+"$sdk/build-tools/36.0.0/d8" --min-api 30 --lib "$sdk/platforms/android-36/android.jar" \
+  --output "$work/andromarchy-inject.zip" "$work/AndromarchyInjectSpace.class"
+adb push "$work/andromarchy-inject.zip" /data/local/tmp/andromarchy-inject.zip
+adb shell '
+  screenrecord --size 640x360 --time-limit 24 /data/local/tmp/andromarchy-latency.mp4 &
+  recorder=$!
+  sleep 3
+  CLASSPATH=/data/local/tmp/andromarchy-inject.zip app_process /system/bin AndromarchyInjectSpace 20 950
+  wait "$recorder"
+' > "$work/actions.txt"
+adb pull /data/local/tmp/andromarchy-latency.mp4 "$work/capture.mp4"
+python3 probes/android-input-latency.py "$work/capture.mp4" "$work/actions.txt"
+```
+
+The injector timestamps each keydown immediately before sending it to Android. The report matches the probe's color changes to the video's embedded Android elapsed-realtime timestamps and counts responses detected within 500 ms. Compare the median, p95, and number of matched actions. This measures the time through Android's virtual display capture. It excludes physical key actuation and panel scanout. [Android screenrecord metadata format](https://android.googlesource.com/platform/frameworks/av/+/refs/heads/main/cmds/screenrecord/screenrecord.cpp#460)
+
+For touch-to-visible-response latency, run the same probe with a 60-second measurement window and keep the background load running. Film the screen and your fingertip from the side at 120 FPS or faster. Tap inside the focused probe window at least 20 times, leaving about a second between taps. The window alternates between red and green and continues animating its blue component. For each tap, count the recorded frames from first contact to the first visible color change at the same spot in the window. Multiply the count by 1000 and divide by the camera's recording FPS. At 240 FPS each frame is about 4.2 ms. Report the median and p95 in milliseconds and count taps with no visible response. The optional `guest_reaction` lines time delivery to the guest probe through return from its EGL swap and can help isolate delay inside the guest.
+
+### Direct VirGL presentation results
+
+The Tab S10 FE ran both builds on Android user 10 at 1440×900 in Performance mode. Hyprland used direct VirGL presentation, and the 960×540 Wayland client used llvmpipe. During the FPS samples the display ran at 90 Hz. The concurrent load added two guest `sha256sum /dev/zero` processes. The table compares one 15-second baseline FPS sample with two 15-second samples of the final build after session startup. The latency run used the animated client by itself and captured all 20 color changes per build.
+
+| Metric | 1.1.4 baseline | Optimized VirGL |
+| --- | ---: | ---: |
+| Presented FPS, animation and CPU load | 45.13 | 89.89–89.92 |
+| p95 frame interval under CPU load | 22.37 ms | 11.18–11.21 ms |
+| p99 frame interval under CPU load | 22.56 ms | 11.45–11.46 ms |
+| Maximum frame interval under CPU load | 33.30 ms | 22.22–22.32 ms |
+| Median injected key to visible capture | 71.59 ms | 35.85 ms |
+| p95 injected key to visible capture | 83.40 ms | 41.21 ms |
+
+A separate loaded run immediately after starting the optimized session averaged 70.45 FPS and included a 254.71 ms frame gap. Presentation returned to about 90 FPS during the same run.
+
+After the first frame presents, the optimized build submits the next frame when SurfaceControl commits the preceding frame. It allows up to two pending presentations. The VirGL exporter reuses EGL imports for its three RGBA buffers and retains the GPU blit and acquire/release fences. The resolution and pixel format are the same in both builds. The latency measurements include Android virtual display capture. Physical touch and panel scanout were outside this test.
+
 ## Official ISO installer
 
 A fresh software-rendered guest can bootstrap from the official Omarchy ARM64 ISO. The app resolves the latest stable Omarchy release, fetches the published SHA-256, and checks the entire file before restoring it. It uses native libarchive and Btrfs tools inside its Android UID. Setup prepares a new Linux home, password hash, Git identity, timezone and keyboard layouts before activating the guest. [Omarchy ISO build and release layout](https://github.com/omacom/omarchy-iso)

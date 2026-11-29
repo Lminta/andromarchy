@@ -14,18 +14,21 @@
  endif
 --- a/src/vrend/vrend_renderer.c
 +++ b/src/vrend/vrend_renderer.c
-@@ -13760,6 +13760,10 @@
-    return video_memory;
- }
- 
+@@ -63,2 +63,6 @@
 +#ifdef __ANDROID__
 +#include "andromarchy_android_frame.h"
 +#endif
 +
- void vrend_context_emit_string_marker(struct vrend_context *ctx, GLsizei length, const char * message)
+ #include "virgl_fence.h"
+ #include "virtgpu_drm.h"
+@@ -7799,2 +7803,6 @@
  {
- #ifdef __ANDROID__
-@@ -13770,10 +13774,12 @@
+    vrend_state.finishing = true;
++
++#ifdef __ANDROID__
++   andromarchy_reset_virgl_frames();
++#endif
+@@ -13770,10 +13778,15 @@
         const struct vrend_sub_context *sub = ctx->sub;
         if (sub && sub->nr_cbufs > 0 && sub->surf[0]) {
            const struct vrend_surface *color = sub->surf[0];
@@ -36,9 +39,12 @@
 +          const unsigned width = u_minify(color->texture->base.width0, color->level);
 +          const unsigned height = u_minify(color->texture->base.height0, color->level);
 +          const char *socket_path = getenv("ANDROMARCHY_VIRGL_FRAME_SOCKET");
++          static bool reported_frame;
 +          if (socket_path && *socket_path &&
-+              andromarchy_send_virgl_frame(socket_path, sub->fb_id, width, height) == 0)
++              andromarchy_send_virgl_frame(socket_path, sub->fb_id, width, height) == 0 && !reported_frame) {
++             reported_frame = true;
 +             virgl_error("Andromarchy frame: sent %ux%u\n", width, height);
++          }
         }
         return;
      }

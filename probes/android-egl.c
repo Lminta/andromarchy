@@ -8,6 +8,7 @@
 #include <android/log.h>
 #include <android/native_window.h>
 #include <android/surface_control.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <stdint.h>
@@ -23,7 +24,6 @@
 #include <dlfcn.h>
 #include <signal.h>
 #include <spawn.h>
-#include <sys/eventfd.h>
 #include <time.h>
 #include <sys/time.h>
 #include "gpu_desktop.h"
@@ -53,8 +53,12 @@ static PFNGLEGLIMAGETARGETRENDERBUFFERSTORAGEOESPROC image_storage;
 #endif
 
 /* The buffer handle and its sync file travel in separate SOCK_SEQPACKET messages. */
-static int transfer_fence(int socket, int fence, char byte)
+static int send_fence(int socket, char byte, int fence)
 {
+    if (fence < 0)
+        return TEMP_FAILURE_RETRY(send(socket, &byte, sizeof(byte), MSG_NOSIGNAL)) == sizeof(byte)
+            ? 0 : -1;
+
     struct iovec iov = { .iov_base = &byte, .iov_len = sizeof(byte) };
     union {
         struct cmsghdr align;
@@ -64,18 +68,32 @@ static int transfer_fence(int socket, int fence, char byte)
         .msg_iov = &iov, .msg_iovlen = 1,
         .msg_control = control.data, .msg_controllen = sizeof(control.data),
     };
-    if (fence >= 0) {
-        struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg);
-        cmsg->cmsg_level = SOL_SOCKET;
-        cmsg->cmsg_type = SCM_RIGHTS;
-        cmsg->cmsg_len = CMSG_LEN(sizeof(fence));
-        memcpy(CMSG_DATA(cmsg), &fence, sizeof(fence));
-        return sendmsg(socket, &msg, MSG_NOSIGNAL) == sizeof(byte) ? 0 : -1;
-    }
-
-    if (recvmsg(socket, &msg, MSG_CMSG_CLOEXEC) != sizeof(byte))
-        return -1;
     struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg);
+    cmsg->cmsg_level = SOL_SOCKET;
+    cmsg->cmsg_type = SCM_RIGHTS;
+    cmsg->cmsg_len = CMSG_LEN(sizeof(fence));
+    memcpy(CMSG_DATA(cmsg), &fence, sizeof(fence));
+    return TEMP_FAILURE_RETRY(sendmsg(socket, &msg, MSG_NOSIGNAL)) == sizeof(byte) ? 0 : -1;
+}
+
+static int receive_fence(int socket, char *notice)
+{
+    char byte;
+    struct iovec iov = { .iov_base = &byte, .iov_len = sizeof(byte) };
+    union {
+        struct cmsghdr align;
+        char data[CMSG_SPACE(sizeof(int))];
+    } control = {0};
+    struct msghdr msg = {
+        .msg_iov = &iov, .msg_iovlen = 1,
+        .msg_control = control.data, .msg_controllen = sizeof(control.data),
+    };
+    if (TEMP_FAILURE_RETRY(recvmsg(socket, &msg, MSG_CMSG_CLOEXEC)) != sizeof(byte))
+        return -1;
+    if (notice)
+        *notice = byte;
+    struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg);
+    int fence;
     if (!cmsg || cmsg->cmsg_level != SOL_SOCKET || cmsg->cmsg_type != SCM_RIGHTS ||
             cmsg->cmsg_len != CMSG_LEN(sizeof(fence)))
         return -1;
@@ -128,7 +146,7 @@ static int accept_frame(const char *path)
 #ifndef ANDROMARCHY_SURFACE_PROBE
 static int wait_for_producer(EGLDisplay display, int socket)
 {
-    int fence = transfer_fence(socket, -1, 0);
+    int fence = receive_fence(socket, NULL);
     if (fence < 0)
         return -1;
 
@@ -164,7 +182,7 @@ static int send_buffer(EGLDisplay display, int socket, AHardwareBuffer *buffer)
 
     int result = AHardwareBuffer_sendHandleToUnixSocket(buffer, socket);
     if (result == 0)
-        result = transfer_fence(socket, fence, 0);
+        result = send_fence(socket, 0, fence);
     close(fence);
     return result;
 }
@@ -189,40 +207,53 @@ static void on_presented(void *context, ASurfaceTransactionStats *stats)
     close(fence);
 }
 
-static void on_stream_presented(void *context, ASurfaceTransactionStats *stats)
-{
-    int completion = (int)(intptr_t)context;
-    int fence = ASurfaceTransactionStats_getPresentFenceFd(stats);
-    uint64_t result = fence >= 0 ? 1 : 2;
-    if (fence >= 0) {
-        struct pollfd fd = { .fd = fence, .events = POLLIN };
-        if (poll(&fd, 1, 250) <= 0 || !(fd.revents & POLLIN))
-            result = 2;
-        close(fence);
-    }
-    (void)write(completion, &result, sizeof(result));
-    close(completion);
-}
+enum stream_notice {
+    STREAM_COMMITTED = 1,
+    STREAM_PRESENTED,
+};
 
+typedef void (*set_on_commit_fn)(ASurfaceTransaction *, void *, ASurfaceTransaction_OnCommit);
 typedef void (*set_buffer_with_release_fn)(ASurfaceTransaction *, ASurfaceControl *,
                                            AHardwareBuffer *, int, void *,
                                            ASurfaceTransaction_OnBufferRelease);
 
+struct stream_callbacks {
+    int complete_socket;
+    int commit_socket;
+    set_on_commit_fn set_on_commit;
+    set_buffer_with_release_fn set_with_release;
+};
+
+static void on_stream_committed(void *context, ASurfaceTransactionStats *stats)
+{
+    (void)stats;
+    int socket = (int)(intptr_t)context;
+    send_fence(socket, STREAM_COMMITTED, -1);
+    close(socket);
+}
+
+static void on_stream_presented(void *context, ASurfaceTransactionStats *stats)
+{
+    int socket = (int)(intptr_t)context;
+    int fence = ASurfaceTransactionStats_getPresentFenceFd(stats);
+    send_fence(socket, STREAM_PRESENTED, fence);
+    if (fence >= 0)
+        close(fence);
+    close(socket);
+}
+
 static void on_buffer_released(void *context, int fence)
 {
     int connection = (int)(intptr_t)context;
-    if (fence >= 0) {
-        transfer_fence(connection, fence, 1);
+    send_fence(connection, 1, fence);
+    if (fence >= 0)
         close(fence);
-    } else {
-        const char released = 1;
-        (void)send(connection, &released, sizeof(released), MSG_NOSIGNAL);
-    }
     close(connection);
 }
 
 static int present_buffer(ANativeWindow *window, ASurfaceControl *layer,
-                          AHardwareBuffer *buffer, int fence, int completion, int connection)
+                          AHardwareBuffer *buffer, int fence,
+                          const struct stream_callbacks *callbacks, int connection)
 {
     AHardwareBuffer_Desc desc;
     AHardwareBuffer_describe(buffer, &desc);
@@ -239,9 +270,7 @@ static int present_buffer(ANativeWindow *window, ASurfaceControl *layer,
         return -1;
 
     /* SurfaceFlinger waits on the acquire fence and owns the FD. */
-    set_buffer_with_release_fn set_with_release = completion >= 0
-        ? (set_buffer_with_release_fn)dlsym(RTLD_DEFAULT, "ASurfaceTransaction_setBufferWithRelease")
-        : NULL;
+    set_buffer_with_release_fn set_with_release = callbacks ? callbacks->set_with_release : NULL;
     int release_socket = set_with_release ? fcntl(connection, F_DUPFD_CLOEXEC, 0) : -1;
     if (release_socket >= 0)
         set_with_release(transaction, layer, buffer, fence, (void *)(intptr_t)release_socket,
@@ -250,10 +279,14 @@ static int present_buffer(ANativeWindow *window, ASurfaceControl *layer,
         ASurfaceTransaction_setBuffer(transaction, layer, buffer, fence);
     ASurfaceTransaction_setGeometry(transaction, layer, &source, &destination, 0);
     ASurfaceTransaction_setVisibility(transaction, layer, ASURFACE_TRANSACTION_VISIBILITY_SHOW);
-    if (completion >= 0)
-        ASurfaceTransaction_setOnComplete(transaction, (void *)(intptr_t)completion, on_stream_presented);
-    else
+    if (callbacks) {
+        if (callbacks->commit_socket >= 0)
+            callbacks->set_on_commit(transaction, (void *)(intptr_t)callbacks->commit_socket, on_stream_committed);
+        ASurfaceTransaction_setOnComplete(transaction, (void *)(intptr_t)callbacks->complete_socket,
+                                          on_stream_presented);
+    } else {
         ASurfaceTransaction_setOnComplete(transaction, NULL, on_presented);
+    }
     ASurfaceTransaction_apply(transaction);
     ASurfaceTransaction_delete(transaction);
     return 0;
@@ -519,9 +552,13 @@ static int run_probe(int socket, int receiver, int pattern)
 #endif
 
 #ifdef ANDROMARCHY_SURFACE_PROBE
-static int receive_on_layer(int socket, ANativeWindow *window, ASurfaceControl *layer, int completion)
+static int receive_on_layer(int socket, ANativeWindow *window, ASurfaceControl *layer,
+                            const struct stream_callbacks *callbacks)
 {
-    const struct timeval timeout = { .tv_sec = 5 };
+    /* A VirGL connection is opened just before exporting its buffer. Bound the
+     * time it can hold up the other frame's completion or a Surface replacement. */
+    const struct timeval timeout = callbacks
+        ? (struct timeval){ .tv_usec = 200000 } : (struct timeval){ .tv_sec = 5 };
     if (setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) != 0)
         return -1;
 
@@ -529,10 +566,10 @@ static int receive_on_layer(int socket, ANativeWindow *window, ASurfaceControl *
     if (AHardwareBuffer_recvHandleFromUnixSocket(socket, &buffer) != 0)
         return -1;
 
-    int fence = transfer_fence(socket, -1, 0);
+    int fence = receive_fence(socket, NULL);
     int result = -1;
     if (fence >= 0) {
-        result = present_buffer(window, layer, buffer, fence, completion, socket);
+        result = present_buffer(window, layer, buffer, fence, callbacks, socket);
         if (result != 0)
             close(fence);
     }
@@ -545,9 +582,96 @@ static int receive_and_present(int socket, ANativeWindow *window)
     ASurfaceControl *layer = ASurfaceControl_createFromWindow(window, "Andromarchy GPU probe");
     if (!layer)
         return -1;
-    int result = receive_on_layer(socket, window, layer, -1);
+    int result = receive_on_layer(socket, window, layer, NULL);
     ASurfaceControl_release(layer);
     return result;
+}
+
+enum {
+    MAX_PENDING_FRAMES = 2,
+    STREAM_POLL_MS = 200,
+    STREAM_PRESENT_TIMEOUT_MS = 500,
+};
+
+struct pending_frame {
+    int notices;
+    int present_fence;
+    bool committed;
+    int64_t deadline_ms; /* Zero means the slot is free. */
+};
+
+static int64_t monotonic_ms(void)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+static void close_pending_frame(struct pending_frame *frame)
+{
+    if (frame->notices >= 0)
+        close(frame->notices);
+    if (frame->present_fence >= 0)
+        close(frame->present_fence);
+    *frame = (struct pending_frame){ .notices = -1, .present_fence = -1 };
+}
+
+static bool submit_stream_frame(int connection, ANativeWindow *window, ASurfaceControl *layer,
+                                struct pending_frame *frame, set_on_commit_fn set_on_commit,
+                                set_buffer_with_release_fn set_with_release)
+{
+    int sockets[2];
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sockets) != 0)
+        return false;
+    struct stream_callbacks callbacks = {
+        .complete_socket = sockets[1],
+        .commit_socket = set_on_commit ? fcntl(sockets[1], F_DUPFD_CLOEXEC, 0) : -1,
+        .set_on_commit = set_on_commit,
+        .set_with_release = set_with_release,
+    };
+    if (receive_on_layer(connection, window, layer, &callbacks) != 0) {
+        if (callbacks.commit_socket >= 0)
+            close(callbacks.commit_socket);
+        close(sockets[1]);
+        close(sockets[0]);
+        return false;
+    }
+    /* The transaction callbacks own the other end of the socket. They can run
+     * after this Surface is gone without touching storage owned by the worker. */
+    *frame = (struct pending_frame){
+        .notices = sockets[0],
+        .present_fence = -1,
+        .deadline_ms = monotonic_ms() + STREAM_PRESENT_TIMEOUT_MS,
+    };
+    return true;
+}
+
+/* Return one only when the display's present fence has signalled. */
+static int advance_pending_frame(struct pending_frame *frame, short events)
+{
+    if (!events)
+        return 0;
+    if (!(events & POLLIN))
+        return -1;
+    if (frame->present_fence >= 0)
+        return 1;
+
+    char notice = 0;
+    int fence = receive_fence(frame->notices, &notice);
+    if (notice == STREAM_COMMITTED && fence < 0) {
+        frame->committed = true;
+        return 0;
+    }
+    if (notice != STREAM_PRESENTED || fence < 0) {
+        if (fence >= 0)
+            close(fence);
+        return -1;
+    }
+    frame->committed = true;
+    frame->present_fence = fence;
+    close(frame->notices);
+    frame->notices = -1;
+    return 0;
 }
 
 JNIEXPORT jint JNICALL Java_andro_marchy_Native_nativeListenForGpuStream(
@@ -574,12 +698,53 @@ JNIEXPORT jint JNICALL Java_andro_marchy_Native_nativeListenForGpuStream(
     unsigned presented = 0;
     bool stream_failed = false;
     if (listener >= 0) {
+        set_on_commit_fn set_on_commit =
+            (set_on_commit_fn)dlsym(RTLD_DEFAULT, "ASurfaceTransaction_setOnCommit");
+        set_buffer_with_release_fn set_with_release =
+            (set_buffer_with_release_fn)dlsym(RTLD_DEFAULT, "ASurfaceTransaction_setBufferWithRelease");
+        struct pending_frame frames[MAX_PENDING_FRAMES] = {
+            { .notices = -1, .present_fence = -1 },
+            { .notices = -1, .present_fence = -1 },
+        };
         uint64_t last_present_commit = andromarchy_skipped_software_frames();
         unsigned missed_polls = 0;
-        while (!(*env)->CallBooleanMethod(env, stop, is_stopped) &&
+        while (!stream_failed && !(*env)->CallBooleanMethod(env, stop, is_stopped) &&
                access(failed, F_OK) != 0 && (!flag || access(flag, F_OK) == 0)) {
-            int connection = poll_frame(listener, 200);
-            if (connection < 0) {
+            const int64_t now_ms = monotonic_ms();
+            int timeout_ms = STREAM_POLL_MS;
+            struct pending_frame *free_slot = NULL;
+            struct pollfd fds[1 + MAX_PENDING_FRAMES] = {
+                { .fd = -1, .events = POLLIN },
+            };
+            unsigned pending = 0;
+            bool waiting_for_commit = false;
+            for (unsigned i = 0; i < MAX_PENDING_FRAMES; ++i) {
+                struct pending_frame *frame = &frames[i];
+                fds[i + 1] = (struct pollfd){ .fd = -1, .events = POLLIN };
+                if (!frame->deadline_ms) {
+                    free_slot = frame;
+                    continue;
+                }
+                ++pending;
+                waiting_for_commit |= !frame->committed;
+                fds[i + 1].fd = frame->present_fence >= 0 ? frame->present_fence : frame->notices;
+                int64_t remaining_ms = frame->deadline_ms - now_ms;
+                if (remaining_ms < timeout_ms)
+                    timeout_ms = remaining_ms > 0 ? (int)remaining_ms : 0;
+            }
+            /* The first frame must present before pausing SHM. Once a frame
+             * commits, a later transaction cannot overwrite it in that vsync. */
+            if (free_slot && !waiting_for_commit && (presented || !pending))
+                fds[0].fd = listener;
+
+            int polled = poll(fds, 1 + MAX_PENDING_FRAMES, timeout_ms);
+            if (polled < 0) {
+                if (errno == EINTR)
+                    continue;
+                stream_failed = true;
+                break;
+            }
+            if (polled == 0 && !pending) {
                 /* SHM commits continue when the compositor draws. Two newer
                  * commits and two empty polls distinguish a stall from idle
                  * or a single commit reported after its present fence. */
@@ -587,40 +752,53 @@ JNIEXPORT jint JNICALL Java_andro_marchy_Native_nativeListenForGpuStream(
                     ++missed_polls >= 2) {
                     LOG("VirGL stopped presenting while Hyprland was drawing");
                     stream_failed = true;
-                    break;
                 }
                 continue;
             }
-            int completed = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-            int callback_fd = completed >= 0 ? dup(completed) : -1;
-            bool submitted = callback_fd >= 0 && receive_on_layer(connection, window, layer, callback_fd) == 0;
-            close(connection);
-            if (!submitted && callback_fd >= 0)
-                close(callback_fd);
-
-            uint64_t status = 0;
-            if (submitted) {
-                struct pollfd fd = { .fd = completed, .events = POLLIN };
-                if (poll(&fd, 1, 500) > 0)
-                    (void)read(completed, &status, sizeof(status));
+            const int64_t checked_ms = monotonic_ms();
+            for (unsigned i = 0; i < MAX_PENDING_FRAMES; ++i) {
+                struct pending_frame *frame = &frames[i];
+                if (!frame->deadline_ms)
+                    continue;
+                short events = fds[i + 1].revents;
+                int result = advance_pending_frame(frame, events);
+                if (result < 0 || (!events && checked_ms >= frame->deadline_ms)) {
+                    LOG("VirGL presentation %s", result < 0 ? "failed" : "timed out");
+                    stream_failed = true;
+                    break;
+                }
+                if (result == 0)
+                    continue;
+                close_pending_frame(frame);
+                last_present_commit = andromarchy_skipped_software_frames();
+                missed_polls = 0;
+                ++presented;
+                if (presented == 1 && !(*env)->CallBooleanMethod(env, stop, is_stopped)) {
+                    int ready_fd = open(ready, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+                    if (ready_fd >= 0)
+                        close(ready_fd);
+                }
+                if (presented == 1 || presented % 30 == 0)
+                    LOG("VirGL stream presented %u frames", presented);
             }
-            if (completed >= 0)
-                close(completed);
-            if (!submitted || status != 1) {
+            if (stream_failed || !fds[0].revents ||
+                    (*env)->CallBooleanMethod(env, stop, is_stopped))
+                continue;
+            if (!(fds[0].revents & POLLIN)) {
                 stream_failed = true;
-                break;
+                continue;
             }
-            last_present_commit = andromarchy_skipped_software_frames();
-            missed_polls = 0;
-            ++presented;
-            if (presented == 1 && !(*env)->CallBooleanMethod(env, stop, is_stopped)) {
-                int ready_fd = open(ready, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
-                if (ready_fd >= 0)
-                    close(ready_fd);
+            int connection = accept4(listener, NULL, NULL, SOCK_CLOEXEC);
+            if (connection < 0) {
+                stream_failed = errno != EINTR;
+                continue;
             }
-            if (presented == 1 || presented % 30 == 0)
-                LOG("VirGL stream presented %u frames", presented);
+            stream_failed = !submit_stream_frame(connection, window, layer, free_slot,
+                                                 set_on_commit, set_with_release);
+            close(connection);
         }
+        for (unsigned i = 0; i < MAX_PENDING_FRAMES; ++i)
+            close_pending_frame(&frames[i]);
         if (stream_failed && !(*env)->CallBooleanMethod(env, stop, is_stopped)) {
             int failed_fd = open(failed, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
             if (failed_fd >= 0)
