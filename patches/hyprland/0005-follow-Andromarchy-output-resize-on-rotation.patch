@@ -5,11 +5,11 @@ Andromarchy resizes its output when the Android device rotates (Hyprland treats 
 as user-created and applies the new size). Layer surfaces keep the old size
 until a reload: do one right after, as "hyprctl reload" would.
 ---
-diff --git a/src/output/Monitor.cpp b/src/output/Monitor.cpp
-index e69d8dd..c3f4ac0 100644
---- a/src/output/Monitor.cpp
-+++ b/src/output/Monitor.cpp
-@@ -7,6 +7,7 @@
+diff --git i/src/output/Monitor.cpp w/src/output/Monitor.cpp
+index 7775fca..18dd897 100644
+--- i/src/output/Monitor.cpp
++++ w/src/output/Monitor.cpp
+@@ -9,6 +9,7 @@
  #include "../protocols/ColorManagement.hpp"
  #include "../Compositor.hpp"
  #include "../config/ConfigValue.hpp"
@@ -17,14 +17,12 @@ index e69d8dd..c3f4ac0 100644
  #include "../config/shared/monitor/MonitorRuleManager.hpp"
  #include "../config/shared/workspace/WorkspaceRuleManager.hpp"
  #include "../config/shared/animation/AnimationTree.hpp"
-@@ -240,6 +241,12 @@ void CMonitor::onConnect(bool noRule) {
-         rule.m_resolution = SIZE;
+@@ -257,6 +258,10 @@ void CMonitor::onConnect(bool noRule) {
  
          applyMonitorRule(std::move(rule));
+         State::monitorLayoutController()->scheduleRecheck();
 +
-+        // Andromarchy: Android resized the output (tablet rotation). The new size alone leaves layer surfaces (Omarchy's bar,
-+        // wallpaper, menus) at the old one; a reload right after, like "hyprctl reload", re-applies the configured rule
-+        // and the shell rebuilds its per-screen surfaces.
++        // Reapply the config after Android rotation so layer surfaces resize too.
 +        if (getenv("ANDROMARCHY"))
 +            g_pEventLoopManager->doLater([] { Config::mgr()->reload(); });
      });

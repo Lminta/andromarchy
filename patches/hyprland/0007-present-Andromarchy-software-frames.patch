@@ -1,10 +1,10 @@
 diff --git i/src/protocols/LinuxDMABUF.cpp w/src/protocols/LinuxDMABUF.cpp
-index 835a575..ce57dae 100644
+index 14974c5..c80f943 100644
 --- i/src/protocols/LinuxDMABUF.cpp
 +++ w/src/protocols/LinuxDMABUF.cpp
-@@ -442,6 +442,10 @@ void CLinuxDMABUFResource::sendMods() {
+@@ -464,6 +464,10 @@ CLinuxDMABufV1Protocol::CLinuxDMABufV1Protocol(const wl_interface* iface, const
+     });
  
- CLinuxDMABufV1Protocol::CLinuxDMABufV1Protocol(const wl_interface* iface, const int& ver, const std::string& name) : IWaylandProtocol(iface, ver, name) {
      static auto P = Event::bus()->m_events.ready.listen([this] {
 +        if (getenv("ANDROMARCHY_SOFTWARE")) {
 +            removeGlobal();
@@ -14,36 +14,41 @@ index 835a575..ce57dae 100644
          auto dev        = devIDFromFD(rendererFD);
  
 diff --git i/src/render/GLRenderer.cpp w/src/render/GLRenderer.cpp
-index 1dab5a0..5e90708 100644
+index 17d8c38..ccf09cf 100644
 --- i/src/render/GLRenderer.cpp
 +++ w/src/render/GLRenderer.cpp
-@@ -105,8 +105,20 @@ void CHyprGLRenderer::endRender(const std::function<void()>& renderingDoneCallba
-     if (m_renderMode == RENDER_MODE_FULL_FAKE)
-         return;
+@@ -135,8 +135,24 @@ SRenderResult CHyprGLRenderer::endRender(const std::function<void()>& renderingD
+         .finalDamage = m_context.m_data.damage,
+     };
  
--    if (m_renderMode == RENDER_MODE_NORMAL)
-+    if (m_renderMode == RENDER_MODE_NORMAL) {
-+        if (const auto shm = m_currentBuffer->shm(); getenv("ANDROMARCHY_SOFTWARE") && shm.success) {
-+            auto [pixels, format, bytes] = m_currentBuffer->beginDataPtr(0);
-+            if (!pixels || bytes < static_cast<size_t>(shm.stride * shm.size.y)) {
-+                Log::logger->log(Log::ERR, "Andromarchy: software frame mapping unavailable");
-+                return;
+-    if (mode == RENDER_MODE_NORMAL)
+-        PMONITOR->m_output->state->setBuffer(m_context.m_currentBuffer);
++    if (mode == RENDER_MODE_NORMAL) {
++        const auto& outputBuffer = m_context.m_currentBuffer;
++        if (const auto shm = outputBuffer->shm(); getenv("ANDROMARCHY_SOFTWARE") && shm.success) {
++            auto [pixels, format, bytes] = outputBuffer->beginDataPtr(0);
++            if (!pixels || bytes < static_cast<size_t>(shm.stride) * shm.size.y) {
++                if (pixels)
++                    outputBuffer->endDataPtr();
++                LOG(Log::ERR, "Andromarchy: software frame mapping unavailable");
++                return {};
 +            }
-+            glBindFramebuffer(GL_READ_FRAMEBUFFER, GLFB(m_currentRenderbuffer->getFB())->getFBID());
++
++            const CFramebufferBindingGuard bindings{g_pHyprOpenGL};
++            g_pHyprOpenGL->bindFramebuffer(GL_READ_FRAMEBUFFER, GLFB(m_context.m_currentRenderbuffer->getFB())->getFBID());
 +            glReadPixels(0, 0, shm.size.x, shm.size.y, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
-+            glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
-+            m_currentBuffer->endDataPtr();
++            outputBuffer->endDataPtr();
 +        }
-         PMONITOR->m_output->state->setBuffer(m_currentBuffer);
++        PMONITOR->m_output->state->setBuffer(outputBuffer);
 +    }
  
-     if (!explicitSyncSupported()) {
-         Log::logger->log(Log::TRACE, "renderer: Explicit sync unsupported, falling back to implicit in endRender");
+     // All draws use the same EGL context, so this submission also covers earlier
+     // snapshots and aborted draws. Detach their locks before resetting the session.
 diff --git i/src/render/OpenGL.cpp w/src/render/OpenGL.cpp
-index 581e6b7..cdfc522 100644
+index c46af45..ac4123f 100644
 --- i/src/render/OpenGL.cpp
 +++ w/src/render/OpenGL.cpp
-@@ -179,7 +179,7 @@ void CHyprOpenGLImpl::initEGL(bool gbm) {
+@@ -187,7 +187,7 @@ void CHyprOpenGLImpl::initEGL(bool gbm) {
      m_exts.EXT_image_dma_buf_import           = EGLEXTENSIONS.contains("EXT_image_dma_buf_import");
      m_exts.EXT_image_dma_buf_import_modifiers = EGLEXTENSIONS.contains("EXT_image_dma_buf_import_modifiers");
      // The KGSL Mesa imports dmabufs (EGL_LINUX_DMA_BUF_EXT) without advertising the extension.
@@ -53,20 +58,23 @@ index 581e6b7..cdfc522 100644
      m_exts.KHR_context_flush_control          = EGLEXTENSIONS.contains("EGL_KHR_context_flush_control");
  
 diff --git i/src/render/gl/GLRenderbuffer.cpp w/src/render/gl/GLRenderbuffer.cpp
-index 794d035..14bde1f 100644
+index efd0e73..53e69d6 100644
 --- i/src/render/gl/GLRenderbuffer.cpp
 +++ w/src/render/gl/GLRenderbuffer.cpp
-@@ -32,6 +32,13 @@ CGLRenderbuffer::~CGLRenderbuffer() {
- }
- 
+@@ -32,7 +32,15 @@ CGLRenderbuffer::~CGLRenderbuffer() {
  CGLRenderbuffer::CGLRenderbuffer(SP<Aquamarine::IBuffer> buffer, uint32_t format) : IRenderbuffer(buffer, format) {
+     g_pHyprOpenGL->makeEGLCurrent();
+     CFramebufferBindingGuard bindings{g_pHyprOpenGL};
+-    auto                     dma = buffer->dmabuf();
++
 +    if (const auto shm = buffer->shm(); getenv("ANDROMARCHY_SOFTWARE") && shm.success) {
-+        m_framebuffer = makeShared<CGLFramebuffer>("Andromarchy software output");
-+        m_good = m_framebuffer->alloc(shm.size.x, shm.size.y, shm.format);
++        m_framebuffer             = makeShared<CGLFramebuffer>("Andromarchy software output");
++        m_good                    = m_framebuffer->alloc(shm.size.x, shm.size.y, shm.format);
 +        m_listeners.destroyBuffer = buffer->events.destroy.listen([this] { g_pHyprRenderer->onRenderbufferDestroy(this); });
 +        return;
 +    }
 +
-     auto dma = buffer->dmabuf();
++    auto dma = buffer->dmabuf();
  
      m_image = g_pHyprOpenGL->createEGLImage(dma);
+     if (m_image == EGL_NO_IMAGE_KHR) {

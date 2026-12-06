@@ -34,6 +34,26 @@ if [ -f /opt/lotfix/omarchy-iso ]; then
     sed -i --follow-symlinks '/^\[options\]$/a DisableSandbox' /etc/pacman.conf
   sed -i --follow-symlinks 's/^CheckSpace$/#CheckSpace/' /etc/pacman.conf
   abi_holds='IgnorePkg = hyprland aquamarine hyprtoolkit hyprland-guiutils hyprgraphics hyprutils hyprlang hyprcursor hyprwire libjxl'
+  # The packaged title-bar plugin requires an exact Hyprland version.
+  titlebar_hold='IgnorePkg = omarchy-hyprland-titlebars'
+  if ! grep -Fxq "$titlebar_hold" /etc/pacman.conf; then
+    sed -i --follow-symlinks "/^\[options\]$/a $titlebar_hold" /etc/pacman.conf
+  fi
+
+  # The Android sudo shim does not use sudoers grants. The upstream revocation
+  # helper rejects our loader in /proc, so let ALPM proceed only if no grants
+  # exist. Keep the upstream triggers and AbortOnFail.
+  revoke_hook=05-omarchy-passwordless-revoke.hook
+  upstream_hook="/usr/share/libalpm/hooks/$revoke_hook"
+  guest_hook="/etc/pacman.d/hooks/$revoke_hook"
+  guest_description='Description = Checking for unsupported Omarchy sudo grants...'
+  if [[ -f $upstream_hook ]] && grep -Fxq 'Exec = /usr/bin/omarchy-sudo-passwordless __package-removing' "$upstream_hook"; then
+    sed -e "s/^Description = .*/$guest_description/" \
+        -e 's|^Exec = .*|Exec = /usr/bin/find -H /etc/sudoers.d -maxdepth 1 -name 99-omarchy-*nopasswd-* -exec /usr/bin/false {} +|' \
+        "$upstream_hook" > "$guest_hook"
+  elif [[ -f $guest_hook ]] && grep -Fxq "$guest_description" "$guest_hook"; then
+    rm -f -- "$guest_hook"
+  fi
 else
   abi_holds='IgnorePkg = hyprtoolkit hyprland-guiutils hyprgraphics libjxl'
 fi

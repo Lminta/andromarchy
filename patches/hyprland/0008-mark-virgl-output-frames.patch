@@ -1,21 +1,19 @@
 diff --git i/src/render/OpenGL.cpp w/src/render/OpenGL.cpp
-index baee1ad..ae27d29 100644
+index ac4123f..a0051de 100644
 --- i/src/render/OpenGL.cpp
 +++ w/src/render/OpenGL.cpp
-@@ -835,6 +835,16 @@ void CHyprOpenGLImpl::end() {
-         g_pHyprRenderer->popMonitorTransformEnabled();
+@@ -932,6 +932,14 @@ void CHyprOpenGLImpl::end(CRenderContext& ctx) {
+         ctx.m_gl.applyFinalShader     = false;
      }
  
-+    // Tag the current VirGL color target before unused framebuffers are bound.
-+    if (getenv("ANDROMARCHY_VIRGL_FRAME_MARKER") &&
-+        g_pHyprRenderer->m_renderMode == RENDER_MODE_NORMAL) {
-+        static const auto insertMarker =
-+            reinterpret_cast<PFNGLDEBUGMESSAGEINSERTKHRPROC>(eglGetProcAddress("glDebugMessageInsertKHR"));
++    // Tag the VirGL output before unused framebuffers are bound.
++    if (getenv("ANDROMARCHY_VIRGL_FRAME_MARKER") && ctx.m_mode == RENDER_MODE_NORMAL) {
++        static const auto insertMarker = reinterpret_cast<PFNGLDEBUGMESSAGEINSERTKHRPROC>(eglGetProcAddress("glDebugMessageInsertKHR"));
 +        if (insertMarker)
 +            insertMarker(GL_DEBUG_SOURCE_APPLICATION_KHR, GL_DEBUG_TYPE_MARKER_KHR, 0,
 +                         GL_DEBUG_SEVERITY_NOTIFICATION_KHR, -1, "ANDROMARCHY_PRESENT_V1");
 +    }
 +
-     // reset our data
-     g_pHyprRenderer->m_renderData.mouseZoomFactor   = 1.f;
-     g_pHyprRenderer->m_renderData.mouseZoomUseMouse = true;
+     // Release the targets before finding unused work buffers to invalidate.
+     ctx.m_data.currentFB.reset();
+     ctx.m_data.mainFB.reset();

@@ -28,7 +28,8 @@ import java.util.TimeZone;
 
 final class IsoInstaller {
     private static final String TOOLS = "iso-tools/";
-    private static final String ARCHIVE = "arch/aarch64/omarchy-root.img.zst";
+    private static final String ARCHIVE = "arch/aarch64/omarchy-root.sfs";
+    private static final String ROOT_IMAGE = "omarchy-root.img";
     private static final String RELEASE_INFO = "opt/lotfix/omarchy-iso";
     private static final String ACCOUNT = "opt/lotfix/account";
     private static final long IMAGE_MAX_BYTES = 12L << 30;
@@ -83,7 +84,8 @@ final class IsoInstaller {
     static void clearStaging(Context context) throws IOException {
         Path files = context.getFilesDir().toPath();
         deleteTree(files.resolve("rootfs.partial"));
-        Files.deleteIfExists(files.resolve("iso-install/root.img"));
+        Files.deleteIfExists(files.resolve("iso-install/root.sfs"));
+        deleteTree(files.resolve("iso-install/image"));
     }
 
     static void install(Context context, OmarchyIso.Release release, File iso, Setup setup,
@@ -97,37 +99,28 @@ final class IsoInstaller {
         Files.deleteIfExists(log.toPath());
         Path tools = work.resolve("tools");
         copyTools(context.getAssets(), tools);
-        Path image = work.resolve("root.img");
-        Files.deleteIfExists(image);
+        Path squashfs = work.resolve("root.sfs");
+        Path imageDir = work.resolve("image");
+        Path image = imageDir.resolve(ROOT_IMAGE);
         Files.createDirectory(stage);
 
         String nativeDir = context.getApplicationInfo().nativeLibraryDir;
         String musl = nativeDir + "/libiso-musl.so";
         try {
+            progress.report(-1, "Reading the Omarchy system archive", false);
+            ProcessBuilder unpack = command(log, musl, "--library-path", tools.toString(),
+                    tools.resolve("bsdtar").toString(), "-xOf", iso.getAbsolutePath(), ARCHIVE);
+            requireSuccess(unpack.redirectOutput(squashfs.toFile()).start(), "Reading the Omarchy archive", log);
+
             progress.report(-1, "Unpacking the Omarchy system image", false);
-            Process unpack = command(log, "/system/bin/sh", "-c",
-                    "set -o pipefail; \"$1\" --library-path \"$2\" \"$2/bsdtar\" -xOf \"$3\" \"$4\" "
-                            + "| \"$1\" --library-path \"$2\" \"$2/bsdcat\"",
-                    "iso-unpack", musl, tools.toString(), iso.getAbsolutePath(), ARCHIVE).start();
-            try (InputStream input = unpack.getInputStream(); OutputStream output = Files.newOutputStream(image)) {
-                byte[] buffer = new byte[1 << 20];
-                long written = 0, last = 0;
-                int count;
-                while ((count = input.read(buffer)) != -1) {
-                    written += count;
-                    if (written > IMAGE_MAX_BYTES)
-                        throw new IOException("The Btrfs image is larger than this APK supports");
-                    output.write(buffer, 0, count);
-                    long now = android.os.SystemClock.elapsedRealtime();
-                    if (now - last >= 300) {
-                        progress.report(-1, "Unpacking the Omarchy system image · " + OmarchyIso.size(written), false);
-                        last = now;
-                    }
-                }
-                requireSuccess(unpack, "Unpacking the Omarchy image", log);
-            } finally {
-                unpack.destroy();
-            }
+            ProcessBuilder extract = command(log, musl, "--library-path", tools.toString(),
+                    tools.resolve("unsquashfs").toString(), "-no-progress", "-no-xattrs", "-processors", "4",
+                    "-d", imageDir.toString(), squashfs.toString(), ROOT_IMAGE);
+            requireSuccess(extract.redirectOutput(ProcessBuilder.Redirect.appendTo(log)).start(),
+                    "Unpacking the Omarchy image", log);
+            Files.delete(squashfs);
+            if (!Files.isRegularFile(image, LinkOption.NOFOLLOW_LINKS) || Files.size(image) > IMAGE_MAX_BYTES)
+                throw new IOException("The Btrfs image is missing or larger than this APK supports");
 
             progress.report(-1, "Restoring the Linux filesystem", false);
             ProcessBuilder restore = command(log, musl, "--library-path", tools.toString(),
@@ -137,14 +130,18 @@ final class IsoInstaller {
             requireSuccess(restore.redirectOutput(ProcessBuilder.Redirect.appendTo(log)).start(),
                     "Restoring the Linux filesystem", log);
         } finally {
-            Files.deleteIfExists(image);
+            Files.deleteIfExists(squashfs);
+            deleteTree(imageDir);
         }
 
         progress.report(-1, "Configuring Linux and applying Android compatibility fixes", false);
         normalizeTree(stage);
         for (String path : SKIPPED)
             deleteTree(stage.resolve(path));
-        verifyAbi(context.getAssets(), stage);
+        String mismatch = graphicsMismatch(context.getAssets(), stage);
+        if (mismatch != null)
+            throw new IOException("This ISO has a different " + mismatch
+                    + " package. It needs updated Andromarchy graphics patches before it can boot.");
         Path home = stage.resolve("root");
         Path config = home.resolve(".config");
         Files.createDirectories(config);
@@ -190,16 +187,16 @@ final class IsoInstaller {
             throw new IOException(stage + " failed (exit " + result + "). See " + log);
     }
 
-    private static void verifyAbi(AssetManager assets, Path stage) throws IOException {
+    static String graphicsMismatch(AssetManager assets, Path root) throws IOException {
         try (InputStream input = assets.open(TOOLS + "guest-abi")) {
             String[] packages = OmarchyIso.readSmallText(input, 4096).trim().split("\n");
             for (String entry : packages) {
                 String[] fields = entry.split(" ");
-                if (!Files.isDirectory(stage.resolve("var/lib/pacman/local/" + fields[0] + "-" + fields[1])))
-                    throw new IOException("This ISO has a different " + fields[0]
-                            + " package. It needs updated Andromarchy graphics patches before it can boot.");
+                if (!Files.isDirectory(root.resolve("var/lib/pacman/local/" + fields[0] + "-" + fields[1])))
+                    return fields[0];
             }
         }
+        return null;
     }
 
     private static void copyDefaults(Path source, Path target) throws IOException {
@@ -362,7 +359,7 @@ final class IsoInstaller {
         Files.createDirectories(target);
         for (String file : assets.list("iso-tools")) {
             if (!file.endsWith(".so") && !file.contains(".so.") &&
-                    !List.of("btrfs", "bsdtar", "bsdcat").contains(file))
+                    !List.of("btrfs", "bsdtar", "unsquashfs").contains(file))
                 continue;
             try (InputStream input = assets.open(TOOLS + file)) {
                 Files.copy(input, target.resolve(file), StandardCopyOption.REPLACE_EXISTING);

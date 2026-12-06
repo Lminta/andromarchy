@@ -36,8 +36,8 @@ android {
         // Gradle warning; Android installs and runs such apps.
         minSdk = 30
         targetSdk = 28
-        versionCode = 10
-        versionName = "1.1.5"
+        versionCode = 11
+        versionName = "1.1.6"
         manifestPlaceholders = [appLabel: isolatedInstall ? "Andromarchy Setup Test" : "Andromarchy"]
         buildConfigField "String", "ROOTFS_URL", groovy.json.JsonOutput.toJson(rootfsUrl)
         buildConfigField "boolean", "ISO_INSTALLER", isoBundle ? "true" : "false"
@@ -172,7 +172,8 @@ if (isoBundle) {
     ]
 }
 if (guestGraphics) {
-    for (def path : ["usr/bin/Hyprland", "usr/bin/hyprctl", "usr/lib/libaquamarine.so.0.15.1"]) {
+    for (def path : ["usr/bin/Hyprland", "usr/bin/hyprctl", "usr/lib/libaquamarine.so.0.16.0",
+                     "usr/lib/hyprland-plugins/libhyprgrass.so"]) {
         def binary = new File(file(guestGraphics), path)
         if (!binary.isFile()) throw new GradleException("Missing guest graphics file: ${binary}")
         guestFixes[binary.path] = path

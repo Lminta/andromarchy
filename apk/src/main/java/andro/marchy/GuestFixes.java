@@ -16,12 +16,15 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Arrays;
 import java.util.Map;
+import java.util.Set;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 
 /** Installs the APK's guest fixes before the guest session can start. */
 final class GuestFixes {
     private static final String ASSET_DIR = "guest-fixes/";
+    private static final Set<String> GRAPHICS_FILES = Set.of("usr/bin/Hyprland", "usr/bin/hyprctl",
+            "usr/lib/libaquamarine.so.0.16.0", "usr/lib/hyprland-plugins/libhyprgrass.so");
 
     static void apply(Context context, String launcher, Map<String, String> environment, File run) throws IOException {
         Path root = SessionService.rootfs(context).getCanonicalFile().toPath();
@@ -29,8 +32,10 @@ final class GuestFixes {
         byte[] manifest = readManifest(context.getAssets());
         boolean changed = !Files.isRegularFile(stamp) || !Arrays.equals(manifest, Files.readAllBytes(stamp));
         boolean iso = !IsoInstaller.installedRelease(context).isEmpty();
-        if (changed || iso)
-            installAssets(context.getAssets(), root, manifest, !changed);
+        if (changed || iso) {
+            boolean graphicsMatch = !BuildConfig.ISO_INSTALLER || IsoInstaller.graphicsMismatch(context.getAssets(), root) == null;
+            installAssets(context.getAssets(), root, manifest, !changed, graphicsMatch);
+        }
         if (!changed && !iso)
             return;
 
@@ -75,14 +80,16 @@ final class GuestFixes {
 
     static void installAssets(Context context, Path root) throws IOException {
         AssetManager assets = context.getAssets();
-        installAssets(assets, root, readManifest(assets), false);
+        installAssets(assets, root, readManifest(assets), false, true);
     }
 
-    private static void installAssets(AssetManager assets, Path root, byte[] manifest, boolean verify)
+    private static void installAssets(AssetManager assets, Path root, byte[] manifest, boolean verify, boolean graphicsMatch)
             throws IOException {
         for (String entry : new String(manifest, StandardCharsets.UTF_8).split("\n")) {
             int split = entry.indexOf(' ');
             String file = entry.substring(split + 1);
+            if (!graphicsMatch && GRAPHICS_FILES.contains(file))
+                continue;
             Path target = root.resolve(file).normalize();
             if (!target.startsWith(root) || !target.getParent().toFile().getCanonicalFile().toPath().startsWith(root))
                 throw new IOException("Invalid guest fix path: " + file);

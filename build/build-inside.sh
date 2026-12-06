@@ -52,11 +52,6 @@ tar -xf $L/lotfix-hyprland-aarch64.tar.zst -C /
 # Only now: ignored earlier, pacman could not resolve them as hyprland dependencies.
 grep -q '^IgnorePkg.*hyprland' $C || sed -i "/^IgnorePkg/ s/$/ aquamarine hyprland/" $C
 
-# hyprgrass (touchscreen gestures), at the commit hyprgrass pins for our Hyprland (hyprpm.toml: v0.56.2).
-rm -rf /tmp/hyprgrass && git clone -q https://github.com/horriblename/hyprgrass /tmp/hyprgrass && git -C /tmp/hyprgrass checkout -q 8e605468cbf429791d61ddbfaeb14ff5e08fec3e
-(cd /tmp/hyprgrass && meson setup build -Dbuildtype=release && ninja -C build)
-install -Dm755 /tmp/hyprgrass/build/src/libhyprgrass.so /usr/lib/hyprland-plugins/libhyprgrass.so
-
 # Squeekboard on the overlay layer (above fullscreen windows) + current Rust's close() signature: our build in
 # /opt/lotfix (pacman never touches it), started by /usr/local/bin/squeekboard. Rust only for this build.
 pacman -S --noconfirm --needed rust glib2-devel

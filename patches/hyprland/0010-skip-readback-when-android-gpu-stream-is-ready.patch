@@ -1,28 +1,31 @@
---- a/src/render/GLRenderer.cpp
-+++ b/src/render/GLRenderer.cpp
-@@ -21,7 +21,9 @@
- #include "./gl/GLFramebuffer.hpp"
- #include "./gl/GLTexture.hpp"
+diff --git i/src/render/GLRenderer.cpp w/src/render/GLRenderer.cpp
+index ccf09cf..5767d68 100644
+--- i/src/render/GLRenderer.cpp
++++ w/src/render/GLRenderer.cpp
+@@ -29,8 +29,10 @@
+ #include "./gl/blur/Factory.hpp"
+ #include "./gl/blur/Provider.hpp"
  
 +#include <cstdio>
  #include <cstdint>
+ #include <ranges>
 +#include <unistd.h>
  #include <hyprutils/memory/SharedPtr.hpp>
  #include <hyprutils/memory/UniquePtr.hpp>
  #include <hyprutils/utils/ScopeGuard.hpp>
-@@ -106,7 +108,14 @@
-         return;
+@@ -137,7 +139,14 @@ SRenderResult CHyprGLRenderer::endRender(const std::function<void()>& renderingD
  
-     if (m_renderMode == RENDER_MODE_NORMAL) {
--        if (const auto shm = m_currentBuffer->shm(); getenv("ANDROMARCHY_SOFTWARE") && shm.success) {
+     if (mode == RENDER_MODE_NORMAL) {
+         const auto& outputBuffer = m_context.m_currentBuffer;
+-        if (const auto shm = outputBuffer->shm(); getenv("ANDROMARCHY_SOFTWARE") && shm.success) {
 +        static const char* readyFile = getenv("ANDROMARCHY_VIRGL_READY_FILE");
-+        static bool wasDirect = false;
-+        const bool direct = readyFile && access(readyFile, F_OK) == 0;
++        static bool        wasDirect = false;
++        const bool         direct    = readyFile && access(readyFile, F_OK) == 0;
 +        if (direct != wasDirect) {
 +            wasDirect = direct;
 +            std::fprintf(stderr, "Andromarchy VirGL desktop: CPU readback %s\n", direct ? "paused" : "resumed");
 +        }
-+        if (const auto shm = m_currentBuffer->shm(); getenv("ANDROMARCHY_SOFTWARE") && shm.success && !direct) {
-             auto [pixels, format, bytes] = m_currentBuffer->beginDataPtr(0);
-             if (!pixels || bytes < static_cast<size_t>(shm.stride * shm.size.y)) {
-                 Log::logger->log(Log::ERR, "Andromarchy: software frame mapping unavailable");
++        if (const auto shm = outputBuffer->shm(); getenv("ANDROMARCHY_SOFTWARE") && shm.success && !direct) {
+             auto [pixels, format, bytes] = outputBuffer->beginDataPtr(0);
+             if (!pixels || bytes < static_cast<size_t>(shm.stride) * shm.size.y) {
+                 if (pixels)

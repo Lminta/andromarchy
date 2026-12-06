@@ -25,7 +25,7 @@ done < build/iso/alpine-arm64.sha256
 
 cp -L "$work/alpine/lib/ld-musl-aarch64.so.1" "$work/jniLibs/arm64-v8a/libiso-musl.so"
 cp -L "$work/alpine/sbin/btrfs" "$work/assets/iso-tools/"
-for name in bsdtar bsdcat; do
+for name in bsdtar unsquashfs; do
   cp -L "$work/alpine/usr/bin/$name" "$work/assets/iso-tools/"
 done
 for directory in "$work/alpine/lib" "$work/alpine/usr/lib"; do
@@ -39,7 +39,7 @@ while read -r path; do
   [[ $path && $path != \#* ]] || continue
   install -D -m 755 "$base/$path" "$work/runtime/$path"
 done < build/iso/runtime-files
-for path in usr/bin/Hyprland usr/bin/hyprctl usr/lib/libaquamarine.so.0.15.1; do
+for path in usr/bin/Hyprland usr/bin/hyprctl usr/lib/libaquamarine.so.0.16.0 usr/lib/hyprland-plugins/libhyprgrass.so; do
   install -D "$graphics/$path" "$work/runtime/$path"
 done
 mkdir -p "$work/runtime/root/.local/share"

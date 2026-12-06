@@ -7,7 +7,6 @@ opt/lotfix/system-bus.conf
 usr/bin/patchelf
 usr/lib/libfakeroot/fakechroot/libfakechroot.so
 usr/lib/libfeedback-0.0.so.0
-usr/lib/hyprland-plugins/libhyprgrass.so
 usr/local/bin/android-clipboard
 usr/local/bin/android-nm
 usr/local/bin/android-request

@@ -75,7 +75,7 @@ The patched APK and rootfs booted Hyprland and Quickshell on the physical tablet
 
 Users with working KGSL keep the existing display transport by default. The Android app's connection settings have a software override that takes effect when the app process restarts. A working software session requires a matching guest build with the patched Hyprland and Aquamarine. Build the guest components with `build/build-hyprland.sh`, include them in the archive with `build/build-rootfs.sh`, and build the APK from this checkout. The installer accepts a local archive named `lotfix-rootfs.tar.gz` in the app's private files or app-specific external directory. The upstream v1.0.1 archive alone has the old compositor.
 
-The APK includes the guest updater and command compatibility fixes. It applies them when it first starts each guest and when the bundled files change. User settings remain in the guest. To embed rebuilt graphics files as well, pass `-PandromarchyGuestGraphics=/path/to/staged-rootfs` to Gradle. This directory must contain `usr/bin/Hyprland`, `usr/bin/hyprctl`, and `usr/lib/libaquamarine.so.0.15.1` from the matching guest build. For online setup, use `-PandromarchyRootfsUrl=https://…/lotfix-rootfs.tar.gz` to point the APK at the paired archive. Use `ANDROMARCHY_SIGNING` with the release signing configuration when building an APK for distribution.
+The APK includes the guest updater and command compatibility fixes. It applies them when it first starts each guest and when the bundled files change. User settings remain in the guest. To embed rebuilt graphics files, pass `-PandromarchyGuestGraphics=/path/to/staged-rootfs` to Gradle. The 4.6 build uses `usr/bin/Hyprland`, `usr/bin/hyprctl`, `usr/lib/libaquamarine.so.0.16.0`, and `usr/lib/hyprland-plugins/libhyprgrass.so` from the matching guest build. For online setup, use `-PandromarchyRootfsUrl=https://…/lotfix-rootfs.tar.gz` to point the APK at the paired archive. Use `ANDROMARCHY_SIGNING` with the release signing configuration when building an APK for distribution.
 
 The fakechroot launcher and EGL probe initially ran under user 10. After USB transport instability during user switches, the first desktop and input tests ran under user 0 at the owner's request. The 1.0.2 in-place APK upgrade was later verified under user 10, including the bundled file checksums, the visible 1440×900 desktop, llvmpipe, Git, and `omarchy update --check`.
 
@@ -178,9 +178,9 @@ After the first frame presents, the optimized build submits the next frame when 
 
 ## Official ISO installer
 
-A fresh software-rendered guest can bootstrap from the official Omarchy ARM64 ISO. The app resolves the latest stable Omarchy release, fetches the published SHA-256, and checks the entire file before restoring it. It uses native libarchive and Btrfs tools inside its Android UID. Setup prepares a new Linux home, password hash, Git identity, timezone and keyboard layouts before activating the guest. [Omarchy ISO build and release layout](https://github.com/omacom/omarchy-iso)
+A fresh guest can bootstrap from the official Omarchy 4.6.0 ARM64 ISO. The app resolves the latest stable Omarchy release, fetches the published SHA-256, and checks the entire file before restoring it. Libarchive extracts `omarchy-root.sfs`, and `unsquashfs` extracts the Btrfs image before Btrfs-progs restores subvolume 256 under the Android app UID. Setup prepares a new Linux home, password hash, Git identity, timezone and keyboard layouts before activating the guest. [Omarchy ISO build and release layout](https://github.com/omacom/omarchy-iso)
 
-Build the installer bundle from a guest tree produced with the existing rootfs builder and a tree containing the patched Hyprland, hyprctl and Aquamarine builds.
+Build the installer bundle from a guest tree produced with the existing rootfs builder and the graphics tree containing the patched Hyprland, Aquamarine and hyprgrass builds. The 4.6.0 ISO includes Hyprland `0.57.2-12` and Aquamarine `0.16.0-1.3`. Build against the ARM64 ISO's libraries so Omarchy's 4.6 title-bar plugin and the rebuilt compositor agree on the ABI.
 
 ```sh
 build/prepare-iso-installer.sh /path/to/guest-rootfs /path/to/patched-graphics "$PWD/out/iso-bundle"
@@ -195,6 +195,8 @@ Add `-PandromarchyIsolatedInstall` for a debug APK with package ID `andro.marchy
 The cache stays in the app's private files and survives app updates. **Settings → Omarchy ISO** shows its size and offers a release check and cache deletion. Android removes private files when the app is uninstalled or its storage is cleared.
 
 After bootstrap, `omarchy update` uses the ISO's stable Omarchy and Arch Linux ARM repository templates. The app holds the patched compositor and its ABI dependencies. Package hooks and session startup restore the compatibility scripts and patched glibc. The guest uses the Android app UID, and `sudo` uses fakeroot. The setup password belongs to the guest account.
+
+The verified 4.6.0 ARM64 ISO restored into the isolated app on Android user 10 of the Galaxy Tab S10 FE. The tablet booted the Omarchy desktop, loaded both the packaged title bars and rebuilt hyprgrass, and opened Foot from the dock. A cold launch switched to direct VirGL presentation and paused CPU readback. Rotating the display from 2304×1440 to 1440×2304 and back resized the compositor and its exported frames. Hyprland reported that FP16 buffers were unavailable on the VirGL path. The tested output used 8-bit sRGB.
 
 The extraction bundle uses pinned Alpine ARM64 packages. The package list and hashes are in [alpine-arm64.sha256](../build/iso/alpine-arm64.sha256). [Alpine package recipes and source references](https://gitlab.alpinelinux.org/alpine/aports)
 
