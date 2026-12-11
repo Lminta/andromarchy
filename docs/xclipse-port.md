@@ -178,9 +178,9 @@ After the first frame presents, the optimized build submits the next frame when 
 
 ## Official ISO installer
 
-A fresh guest can bootstrap from the official Omarchy 4.6.0 ARM64 ISO. The app resolves the latest stable Omarchy release, fetches the published SHA-256, and checks the entire file before restoring it. Libarchive extracts `omarchy-root.sfs`, and `unsquashfs` extracts the Btrfs image before Btrfs-progs restores subvolume 256 under the Android app UID. Setup prepares a new Linux home, password hash, Git identity, timezone and keyboard layouts before activating the guest. [Omarchy ISO build and release layout](https://github.com/omacom/omarchy-iso)
+A fresh guest can bootstrap from the official Omarchy 4.6.1 ARM64 ISO. The app resolves the latest stable Omarchy release, fetches the published SHA-256, and checks the entire file before restoring it. Libarchive extracts `omarchy-root.sfs`, and `unsquashfs` extracts the Btrfs image before Btrfs-progs restores subvolume 256 under the Android app UID. Setup prepares a new Linux home, password hash, Git identity, timezone and keyboard layouts before activating the guest. [Omarchy ISO build and release layout](https://github.com/omacom/omarchy-iso)
 
-Build the installer bundle from a guest tree produced with the existing rootfs builder and the graphics tree containing the patched Hyprland, Aquamarine and hyprgrass builds. The 4.6.0 ISO includes Hyprland `0.57.2-12` and Aquamarine `0.16.0-1.3`. Build against the ARM64 ISO's libraries so Omarchy's 4.6 title-bar plugin and the rebuilt compositor agree on the ABI.
+Build the installer bundle from a guest tree produced with the existing rootfs builder and the graphics tree containing the patched Hyprland, Aquamarine and hyprgrass builds. The 4.6.1 ISO includes Hyprland `0.57.2-12.1` and Aquamarine `0.16.0-1.4`. Build against the ARM64 ISO's libraries so Omarchy's 4.6 title-bar plugin and the rebuilt compositor agree on the ABI.
 
 ```sh
 build/prepare-iso-installer.sh /path/to/guest-rootfs /path/to/patched-graphics "$PWD/out/iso-bundle"
@@ -197,6 +197,8 @@ The cache stays in the app's private files and survives app updates. **Settings 
 After bootstrap, `omarchy update` uses the ISO's stable Omarchy and Arch Linux ARM repository templates. The app holds the patched compositor and its ABI dependencies. Package hooks and session startup restore the compatibility scripts and patched glibc. The guest uses the Android app UID, and `sudo` uses fakeroot. The setup password belongs to the guest account.
 
 The verified 4.6.0 ARM64 ISO restored into the isolated app on Android user 10 of the Galaxy Tab S10 FE. The tablet booted the Omarchy desktop, loaded both the packaged title bars and rebuilt hyprgrass, and opened Foot from the dock. A cold launch switched to direct VirGL presentation and paused CPU readback. Rotating the display from 2304×1440 to 1440×2304 and back resized the compositor and its exported frames. Hyprland reported that FP16 buffers were unavailable on the VirGL path. The tested output used 8-bit sRGB.
+
+The 4.6.1 ARM64 ISO changes the Hyprland and Aquamarine package revisions, so the Andromarchy 1.1.6 installer rejects it after restore. With the updated package checks and rebuilt Aquamarine, a clean install booted on the same tablet and loaded both title bars and hyprgrass. A cold launch presented 2304×1440 VirGL frames with CPU readback paused.
 
 The extraction bundle uses pinned Alpine ARM64 packages. The package list and hashes are in [alpine-arm64.sha256](../build/iso/alpine-arm64.sha256). [Alpine package recipes and source references](https://gitlab.alpinelinux.org/alpine/aports)
 

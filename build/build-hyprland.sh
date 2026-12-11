@@ -9,7 +9,8 @@ AQUAMARINE_TAG=v0.16.0
 HYPRLAND_TAG=v0.57.2
 HYPRGRASS_COMMIT=50e166017adc294c0c780c123022deebe99a4b05
 # The ISO's Omarchy package revisions add changes beyond the upstream tags.
-OMARCHY_PACKAGES_COMMIT=4e9be95155ace2bf0154e1eb295a98eb263809cb
+OMARCHY_HYPRLAND_COMMIT=4e9be95155ace2bf0154e1eb295a98eb263809cb
+OMARCHY_AQUAMARINE_COMMIT=26e8ca9b3d9b181c77f0062b825a446f9290f6e4
 P=${1:?patches dir}
 OUT=${2:?out dir}
 W=/tmp/lotfix-hl
@@ -21,10 +22,10 @@ $(command -v sudo) pacman -S --noconfirm --needed git curl patch cmake meson nin
 rm -rf "$W" && mkdir -p "$W" "$OUT"
 
 apply_omarchy_patches() {
-  local package=$1 source=$2 file
-  shift 2
+  local package=$1 source=$2 revision=$3 file
+  shift 3
   for file in "$@"; do
-    curl -fsSL "https://raw.githubusercontent.com/omacom/omarchy-pkgs/$OMARCHY_PACKAGES_COMMIT/pkgbuilds/$package/$file" \
+    curl -fsSL "https://raw.githubusercontent.com/omacom/omarchy-pkgs/$revision/pkgbuilds/$package/$file" \
       -o "$W/$file"
     patch -d "$source" -p1 --fuzz=0 --no-backup-if-mismatch -i "$W/$file"
   done
@@ -32,18 +33,18 @@ apply_omarchy_patches() {
 
 git clone -q --depth 1 -b $AQUAMARINE_TAG https://github.com/hyprwm/aquamarine $W/aquamarine
 for patch in "$P"/aquamarine/*.patch; do git -C "$W/aquamarine" apply "$patch"; done
-apply_omarchy_patches aquamarine "$W/aquamarine" \
+apply_omarchy_patches aquamarine "$W/aquamarine" "$OMARCHY_AQUAMARINE_COMMIT" \
   0001-drm-re-read-possible-CRTCs-when-rescanning-connectors.patch \
   0004-drm-reconnect-an-output-whose-connector-gained-modes.patch \
   aq-ctm-none-is-identity.patch aq-splash-adopt.patch aq-hdr-none-stays-none.patch \
-  drm-skip-modifiers-already-in-the-plane-format-list.patch
+  drm-skip-modifiers-already-in-the-plane-format-list.patch aquamarine-0001-gbm-egl-fallback.patch
 cmake -S $W/aquamarine -B $W/aquamarine/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DBUILD_TESTING=OFF
 DESTDIR=$S ninja -C $W/aquamarine/build install
 
 # Hyprland must compile and link against OUR aquamarine (staging), not Arch's in /usr.
 git clone -q --recursive --depth 1 -b $HYPRLAND_TAG https://github.com/hyprwm/Hyprland $W/Hyprland
 for patch in "$P"/hyprland/*.patch; do git -C "$W/Hyprland" apply "$patch"; done
-apply_omarchy_patches hyprland "$W/Hyprland" \
+apply_omarchy_patches hyprland "$W/Hyprland" "$OMARCHY_HYPRLAND_COMMIT" \
   nvidia-egl-teardown.patch wl-output-global-grace.patch monitor-rule-vrr.patch \
   held-pointer-without-keyboard-focus.patch hypr-monitor-added-zoom.patch \
   hypr-startup-hold.patch hypr-startup-cursor.patch modeless-monitor-blur-refresh.patch
